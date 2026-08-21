@@ -198,6 +198,7 @@
                 tool.webrtcSignalingLib.event.on('remoteScreensharingStopped', switchBackFromSideScreensharing);
 
                 function switchToSideScreensharing() {
+                    if(!tool.livestreamingEditor) return;
                     let activeScene = tool.livestreamingEditor.scenesInterface.getActive();
                     if (!activeScene) return;
                     tool.screensharingStartedScene = activeScene;
@@ -210,6 +211,7 @@
                 }
 
                 function switchBackFromSideScreensharing() {
+                    if(!tool.livestreamingEditor) return;
                     if (tool.screensharingStartedScene) {
                         if(tool.screensharingStartedScene.layoutToSwitchBack) tool.screensharingStartedScene.sourcesInterface.selectLayout(tool.screensharingStartedScene.layoutToSwitchBack, true);
                         tool.screensharingStartedScene.layoutToSwitchBack = null;
@@ -1728,6 +1730,11 @@
                                 updateParticipantItem(webrtcSignalingLib.localParticipant());
                                 updateLocalControlsButtonsState();
                             });
+                            webrtcSignalingLib.event.on('screensharingEnabled', function () {
+                                log('ParticipantsList: cameraDisabled');
+                                updateParticipantItem(webrtcSignalingLib.localParticipant());
+                                updateLocalControlsButtonsState();
+                            });
                             webrtcSignalingLib.event.on('micEnabled', function () {;
                                 log('ParticipantsList: micEnabled');
                                 updateParticipantItem(webrtcSignalingLib.localParticipant());
@@ -2399,6 +2406,9 @@
                                 updateLocalControlsButtonsState();
                             });
                             webrtcSignalingLib.event.on('cameraDisabled', function () {
+                                updateLocalControlsButtonsState();
+                            });
+                            webrtcSignalingLib.event.on('screensharingEnabled', function () {
                                 updateLocalControlsButtonsState();
                             });
                             webrtcSignalingLib.event.on('cameraToggled', function () {

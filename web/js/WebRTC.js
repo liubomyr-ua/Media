@@ -160,7 +160,6 @@
         var _roomsMedia = null;
         var _layoutTool = null;
         var _roomStream = null;
-        var _renderedScreens = [];
         var _resizeObserver = null;
         var _isMobile = null;
         var _isAndroid = null;
@@ -891,6 +890,11 @@
                         updateParticipantItem(webrtcSignalingLib.localParticipant());
                         //updateLocalControlsButtonsState();
                     });
+                    webrtcSignalingLib.event.on('screensharingEnabled', function () {
+                        log('ParticipantsList: screensharingEnabled');
+                        updateParticipantItem(webrtcSignalingLib.localParticipant());
+                        //updateLocalControlsButtonsState();
+                    });
                     webrtcSignalingLib.event.on('micEnabled', function () {;
                         log('ParticipantsList: micEnabled');
                         updateParticipantItem(webrtcSignalingLib.localParticipant());
@@ -1379,7 +1383,8 @@
                 }
             })
 
-            var Screen = function () {
+            function Screen() {
+                var thisInstance = this;
                 this.sid = null;
                 this.participant = null;
                 this.screenEl = null;
@@ -1397,6 +1402,7 @@
                     avatarImgCon: null
                 };
                 this.tracks = [];
+                this.track = null;
                 this.streams = [];
                 this.isMain = null;
                 this.isLocal = null;
@@ -1409,22 +1415,30 @@
                     });
                 }
                 this.hasLiveTracks = function (kind, shouldBeUnmuted, shouldBeEnabled) {
-                    var shouldBeLive = true; 
+                    /* var shouldBeLive = true; 
                     var hasLiveTracks = false;
+                    log('hasLiveTracks START', this.tracks.length)
+
                     for(let t in this.tracks) {
                         let track = this.tracks[t];
-                        if(kind && kind != this.tracks[t].kind) continue;
+                        log('hasLiveTracks',  this.tracks[t]._active, this.tracks[t].active)
+
+                        if((kind && kind != this.tracks[t].kind) || this.tracks[t].active === false) continue;
                         let live = shouldBeLive ? track.mediaStreamTrack.readyState != 'ended' : true;
                         let streamIsActive = track.stream ? track.stream.active == true : false;
                         let unmuted = shouldBeUnmuted ? track.mediaStreamTrack.muted == false : true;
                         let enabled = shouldBeEnabled ? track.mediaStreamTrack.enabled == true : true;
-                        if(live && streamIsActive && unmuted /*&& enabled*/) {
+                        log('hasLiveTracks', live, streamIsActive, unmuted, track)
+                        if(live && streamIsActive && unmuted) {
                             hasLiveTracks = true;
                             break;
                         }
                     }
 
-                    return hasLiveTracks;
+                    return hasLiveTracks; */
+                    if(this.videoTrack) log('hasLiveTracks START', this.videoTrack.active, this.videoTrack.trackEl.videoWidth, this.videoTrack.trackEl.videoHeight)
+                    if(this.videoTrack && this.videoTrack.active && !this.videoTrack.pendingScreensharing) return true;
+                    return false;
                 }
                 this.audioTracks = function () {
                     return this.tracks.filter(function (trackObj) {
@@ -1442,7 +1456,7 @@
                     log('switchToAudioScreen : switchToAudioScreen1', this.activeScreenType)
 
 
-                    this.show();
+                    //this.show();
                     this.activeScreenType = 'audio';
                     this.removeAudioVisualization('video');
                     this.showAudioVisualization('audio');
@@ -1459,7 +1473,7 @@
                     if(this.activeScreenType == 'video') return;
                     this.activeScreenType = 'video';
                     var videoTracks =  this.tracks.filter(function(t){
-                        return t.kind == 'video' && t.mediaStreamTrack.enabled == true && t.mediaStreamTrack.readyState == 'live' ? true : false
+                        return t.kind == 'video' && t.active === true && t.trackEl.videoWidth !== 0 && t.trackEl.videoHeight !== 0;
                     })
                     log('switchToVideoScreen : videoTracks', videoTracks)
                     /*if(videoTracks.length == 0) {
@@ -1479,11 +1493,6 @@
                         this.audioScreen.screenEl.parentNode.removeChild(this.audioScreen.screenEl);
                     }
 
-                    /* if(this.videoTrackEl) {
-                        log('switchToVideoScreen : append videoTrackEl', videoTracks)
-
-                        this.videoScreen.videoCon.appendChild(this.videoTrackEl);
-                    } */
                     log('switchToVideoScreen : append videoCon', this.videoScreen.videoCon)
                     log('switchToVideoScreen : append videoScreen.screenEl', this.videoScreen.screenEl)
 
@@ -1491,13 +1500,13 @@
                     this.screenEl.appendChild(this.videoScreen.screenEl);
                 };
                 this.fillAudioScreenWithAvatarOrVideo = function () {
-                    if(this.videoTrackEl && this.hasLiveTracks('video', true)) {
-                        if (!this.audioScreen.avatarImgCon.contains(this.videoTrackEl)) {
+                    if(this.videoTrack && this.videoTrack.trackEl && this.hasLiveTracks('video', true)) {
+                        if (!this.audioScreen.avatarImgCon.contains(this.videoTrack.trackEl)) {
                             this.audioScreen.avatarImgCon.innerHTML = '';
-                            this.audioScreen.avatarImgCon.appendChild(this.videoTrackEl);
+                            this.audioScreen.avatarImgCon.appendChild(this.videoTrack.trackEl);
                         }
                         if(options.useCanvasForVideo) {
-                            this.audioScreen.avatarImgCon.appendChild(this.videoCanvasEl);
+                            this.audioScreen.avatarImgCon.appendChild(this.videoTrack.videoCanvasEl);
                         }
                     } else if (this.audioScreen.avatarImg != null){
                         if (!this.audioScreen.avatarImgCon.contains(this.audioScreen.avatarImg)) {
@@ -1506,31 +1515,51 @@
                         }
                     }
                 }
-                this.fillVideoScreenWithAvatarOrVideo = function () {
+                this.fillVideoScreenWithAvatarOrVideo = async function () {
                     log('fillVideoScreenWithAvatarOrVideo');
-                    if(this.videoTrackEl && this.hasLiveTracks('video', true)) {
+                    this.tracks.map(t => console.log(t))
+                    
+                    function appendVideoElement() {
                         log('fillVideoScreenWithAvatarOrVideo if1');
+                        if(!thisInstance.videoTrack || !thisInstance.videoTrack.trackEl) return;
 
-                        if (!this.videoScreen.videoCon.contains(this.videoTrackEl)) {
-                            this.videoScreen.videoCon.innerHTML = '';
-                            this.videoScreen.videoCon.appendChild(this.videoTrackEl);
+                        if (!thisInstance.videoScreen.videoCon.contains(thisInstance.videoTrack.trackEl)) {
+                            thisInstance.videoScreen.videoCon.innerHTML = '';
+                            thisInstance.videoScreen.videoCon.appendChild(thisInstance.videoTrack.trackEl);
                         }
-                        /* this.videoTrackEl.style.position = 'absolute';
-                        this.videoTrackEl.style.top = '-99999999px'; */
-                        //this.videoTrackEl.play();
                         if(options.useCanvasForVideo) {
-                            this.videoScreen.videoCon.appendChild(this.videoCanvasEl);
+                            thisInstance.videoScreen.videoCon.appendChild(thisInstance.videoTrack.videoCanvasEl);
                         }
-                    } else if (this.audioScreen.avatarImg != null){
-                        log('fillVideoScreenWithAvatarOrVideo if2');
-                        this.videoScreen.videoCon.innerHTML = '';
+                    }
+
+                    function appendAvatarElement() {
+                        log('fillVideoScreenWithAvatarOrVideo if2', thisInstance.audioScreen.avatarWrapper);
+                        thisInstance.videoScreen.videoCon.innerHTML = '';
                         let avatarContainer = document.createElement('DIV');
                         avatarContainer.className = 'Media_webrtc_chat-participant-inavatar';
                         let dummy = document.createElement('DIV');
                         dummy.className = 'Media_webrtc_chat-participant-avatar-dummy';
                         //avatarContainer.appendChild(dummy);
-                        avatarContainer.appendChild(this.audioScreen.avatarImg);
-                        this.videoScreen.videoCon.appendChild(avatarContainer);
+                        avatarContainer.appendChild(thisInstance.audioScreen.avatarWrapper);
+                        thisInstance.audioScreen.avatarWrapper.appendChild(thisInstance.audioScreen.avatarImg);
+                        thisInstance.videoScreen.videoCon.appendChild(avatarContainer);
+                    }
+
+                    /* let switchToVideo;
+                    if(thisInstance.videoTrack.isLocal) {
+                        switchToVideo = this.hasLiveTracks('video');
+                    } else {
+                        switchToVideo = this.track.participant.localMediaControlsState.camera;
+                        switchToVideo = this.hasLiveTracks('video') || await thisInstance.videoTrack.isReceivingMedia(500);
+                    } */
+                    let switchToVideo = thisInstance.screensharing ? thisInstance.participant.localMediaControlsState.screen : thisInstance.participant.localMediaControlsState.camera;
+                    if(thisInstance.videoTrack) log('fillVideoScreenWithAvatarOrVideo camera', thisInstance.participant.isLocal, thisInstance.participant.localMediaControlsState.camera);
+                    log('fillVideoScreenWithAvatarOrVideo switchToVideo', switchToVideo);
+
+                    if (switchToVideo) {
+                        appendVideoElement() //append video immediately
+                    } else {
+                        appendAvatarElement()
                     }
                 }
                 //for nowm this method is used only when participants disconnected and we need to remove his screens forever
@@ -1559,9 +1588,6 @@
                 this.hide = function() {
                     log('screen.hide', this);
                     let screen = this;
-                    if(screen.videoIsChanging) {
-                        return;
-                    }
                     if(screen.screenEl != null && screen.screenEl.parentElement != null) {
                         log('screen.hide removeChild', screen.screenEl);
 
@@ -1576,33 +1602,44 @@
                         }
                     }
 
-                    if(screen.activeScreenType == 'video') {
+                    thisInstance.moveAudioVisualization();
+                };
+                this.moveAudioVisualization = function(screenToAppend) {
+                    let visTypes = ['audio', 'video'];
+                    for (let i in visTypes) {
+                        let visualization = visTypes[i];
+                        let visType = visualization == 'video' ? 'simple' : 'circles';
+                        let screenType = visType == 'simple' ? 'videoScreen' : 'audioScreen';
                         let appendedToNextScreen = false;
-                        if (screen.videoScreen.soundEl != null && screen.participant.voiceMeterTools && screen.participant.voiceMeterTools.simple != null
-                            && screen.participant.voiceMeterTools.simple.element != null) {
-                            log('screen.hide move sound', screen.participant.screens.length);
+                        if (thisInstance[screenType].soundEl != null && thisInstance.participant.voiceMeterTools && thisInstance.participant.voiceMeterTools[visType] != null
+                            && thisInstance.participant.voiceMeterTools[visType].element != null) {
+                            log('thisInstance.hide move sound', thisInstance.participant.screens.length);
 
-                            for (let s in screen.participant.screens) {
-                                let scr = screen.participant.screens[s];
-                                log('screen.hide move sound change');
-                                if (scr == screen || !scr.isActive) continue;
-                                log('screen.hide move sound change 2');
-                                scr.videoScreen.soundEl.appendChild(screen.participant.voiceMeterTools.simple.element);
+                            if (screenToAppend) {
+                                screenToAppend[screenType].soundEl.appendChild(thisInstance.participant.voiceMeterTools[visType].element);
                                 appendedToNextScreen = true;
-                                break;
+                            } else {
+                                for (let s in thisInstance.participant.screens) {
+                                    let scr = thisInstance.participant.screens[s];
+                                    log('thisInstance.hide move sound change');
+                                    if (scr == screen || !scr.isActive) continue;
+                                    log('thisInstance.hide move sound change 2');
+                                    scr[screenType].soundEl.appendChild(thisInstance.participant.voiceMeterTools[visType].element);
+                                    appendedToNextScreen = true;
+                                    break;
+                                }
                             }
                         }
                         if (!appendedToNextScreen) {
-                            this.removeAudioVisualization('video');
+                            this.removeAudioVisualization(visualization);
                         }
-                    } else {
-                        this.removeAudioVisualization('audio');
                     }
-                };
+                    
+                }
                 this.show = function() {
                     let screen = this;
                     log('screen.show: screen before check', screen);
-
+                    console.trace()
                     var presentInScreensList = false;
                     for(let m in roomScreens) {
                         log('screen.show: screen check', m, screen == roomScreens[m]);
@@ -1617,7 +1654,11 @@
                     }
                     screen.isActive = true;
 
-                    if(!presentInScreensList) roomScreens.push(screen);
+                    if(!presentInScreensList) {
+                        log('screen.show: presentInScreensList ');
+
+                        roomScreens.push(screen);
+                    }
                     log('screen.show: after ', roomScreens.length);
 
                     webrtcSignalingLib.event.dispatch('screenShown', screen);
@@ -1627,7 +1668,20 @@
                     } else {
                         this.showAudioVisualization('audio');
                     }
-
+                }
+                this.isRendered = function () {
+                    return roomScreens.indexOf(thisInstance) != -1;
+                }
+                this.reset = function () {
+                    thisInstance.videoTrack = null;
+                    thisInstance.screensharing = false;
+                    let videoTracks = this.participant.videoTracks();
+                    for(let i in videoTracks) {
+                        if(videoTracks[i].parentScreen == thisInstance) {
+                            videoTracks[i].parentScreen = null;
+                            break;
+                        }
+                    }
                 }
                 this.showAudioVisualization = function (type) {
                     var screen = this;   
@@ -1674,7 +1728,9 @@
              */
             function updateLayout() {
                 if(webrtcSignalingLib == null) return;
+                log('updateLayout START');
                 log('updateLayout, current mode is ', viewMode);
+                console.trace()
 
                 log('updateLayout, roomScreens', layoutState.defaultScreensMode, layoutState.currentScreensMode, roomScreens.length);
 
@@ -1685,11 +1741,13 @@
                     return;
                 }
 
-                var roomParticipants = webrtcSignalingLib.roomParticipants();
+                /* var roomParticipants = webrtcSignalingLib.roomParticipants();
+                for(let i in roomParticipants) {
+                    updateScreenAccordingToContent(roomParticipants[i]);
+                } */
                 var i, participantScreen;
                 for(i = 0; participantScreen = roomScreens[i]; i++) {
                     if(participantScreen.isLocal) updateLocalScreenClasses(participantScreen);
-
                 }
 
                 function doPlayTracks() {
@@ -1754,6 +1812,11 @@
 
                 }
 
+                /* var roomParticipants = webrtcSignalingLib.roomParticipants();
+                for (let i in roomParticipants) {
+                    updateScreenAccordingToContent(roomParticipants[i]);
+                } */
+
                 bindScreensEvents();
             }
 
@@ -1779,8 +1842,9 @@
              * @param {Object} [screen] screen object generated by webrtcSignalingLib (WebRTC library)
              * @return {HTMLElement}
              */
-            function createRoomScreen(participant) {
-                //log('createRoomScreen', participant, participant.isLocal);
+            function createRoomScreen(participant, screensharing) {
+                log('createRoomScreen START', participant, participant.isLocal);
+                console.trace();
                 //check whether it was room switching
                 /*if(participant.isLocal) {
                     for(let s in roomScreens) {
@@ -1799,6 +1863,7 @@
                 screen.participant = participant;
                 screen.isLocal = participant.isLocal;
                 participant.screens.push(screen);
+                if(screensharing) participant.screensharing = screensharing;
 
                 var chatParticipantEl = screen.screenEl = document.createElement('DIV');
                 chatParticipantEl.className = 'Media_webrtc_chat-participant';
@@ -1823,7 +1888,6 @@
 
                 if(screen.isLocal) updateLocalScreenClasses(screen);
 
-                _renderedScreens.push(chatParticipantEl);
                 return screen;
             }
 
@@ -1978,7 +2042,11 @@
                     log('createAudioScreen circles');
                     chatParticipantAudio.appendChild(screen.participant.voiceMeterTools.circles.element)
                 }
-
+   
+                var avatarWrapper = screen.audioScreen.avatarWrapper = document.createElement("DIV");
+                avatarWrapper.className = 'Media_webrtc_chat-participant-wr-avatar';
+                chatParticipantAvatarInner.appendChild(avatarWrapper);
+                
                 var userId = screen.participant.identity != null ? screen.participant.identity.split('\t')[0] : Q.Users.loggedInUser.id;
 
                 Q.Streams.Avatar.get(userId, function (err, avatar) {
@@ -1996,9 +2064,8 @@
                         var avatarImg = new Image();
                         avatarImg.src = src;
                         avatarImg.setAttribute('draggable', false);
-
-                        chatParticipantAvatarInner.appendChild(avatarImg);
                         screen.audioScreen.avatarImg = avatarImg;
+                        screen.audioScreen.avatarWrapper.appendChild(avatarImg);
 
                         if(screen.activeScreenType == 'audio') {
                             screen.fillAudioScreenWithAvatarOrVideo();
@@ -2017,6 +2084,215 @@
                 return screen.audioScreen;
             }
 
+            function attachVideoToScreen(track) {
+                log('attachVideoToScreen START', track, track);
+                let participant = track.participant;
+                if(!participant || (track.active === false && !track.pendingScreensharing) || track.parentScreen) return track.parentScreen;
+                var screenToAttach;
+
+                if (track.screensharing) {
+                    log('attachVideoToScreen: screensharing', participant.screens);
+                    /* if(participant.screensByPorpose.cameraScreen && !participant.screensByPorpose.cameraScreen.hasLiveTracks('video')) {
+                        screenToAttach = participant.screensByPorpose.cameraScreen;
+                        screenToAttach.screensharing = true;
+                        participant.screensByPorpose.cameraScreen = participant.screensByPorpose.screensharingScreen
+                        participant.screensByPorpose.cameraScreen.screensharing = false;
+                    } else {
+                        screenToAttach = participant.screensByPorpose.screensharingScreen;
+                    } */
+                    screenToAttach = participant.screensByPorpose.screensharingScreen;
+                    
+                    /* //if this is remote screencast, screen should be precreated immediately when remote user clicked on screensharing (and before track is published to the room)
+                    if (!participant.isLocal) {
+                        screenToAttach = participant.screens.filter(function (scrn) {
+                            return scrn.screensharing == true && !scrn.hasLiveTracks('video');
+                        })[0];
+
+                        log('attachVideoToScreen: screensharing 1', screenToAttach);
+                        //if remote user connects to room after screensharingStarting event (and skips this event, which prepares screen for screensharing)
+                        if (!screenToAttach) {
+                            screenToAttach = participant.screens.filter(function (scrn) {
+                                return !scrn.hasLiveTracks('video');
+                            })[0];
+                        log('attachVideoToScreen: screensharing 2', screenToAttach);
+                        }
+                    } else {
+                        screenToAttach = participant.screens.filter(function (scrn) {
+                            return !scrn.hasLiveTracks('video');
+                        })[0];
+                        log('attachVideoToScreen: screensharing 3', screenToAttach);
+                    } */
+                } else {
+                    //find existing video screen. In theory, there should not be more than screen with regular video (not screensharing)
+                    /* screenToAttach = participant.screens.filter(function (scrn) {
+                        return !scrn.screensharing && !scrn.hasLiveTracks('video', true)
+                    })[0]; */
+
+                    screenToAttach = participant.screensByPorpose.cameraScreen;
+                    log('attachVideoToScreen: regular', screenToAttach);
+                }
+
+                /* if (!screenToAttach) {
+                    screenToAttach = createRoomScreen(participant);
+                } */
+
+                //if there is old, inactive, video element, remove it
+                if (screenToAttach.videoTrack && screenToAttach.videoTrack.trackEl != null) {
+                    if (screenToAttach.videoTrack.trackEl.parentNode) screenToAttach.videoTrack.trackEl.parentNode.removeChild(screenToAttach.videoTrack.trackEl)
+                }
+
+                track.parentScreen = screenToAttach;
+                screenToAttach.videoTrack = track;
+                screenToAttach.screensharing = track.screensharing == true ? true : false;
+
+                screenToAttach.tracks.push(track);
+
+                return screenToAttach;
+            }
+
+            function updateScreenAccordingToContent(participant) {
+                console.log('updateScreenAccordingToContent START', participant)
+                //console.trace()
+                //we should debounce screen updating as there can be different events that can trigger this
+                //e.g. track unmuted can be triggered before participant.localMediaControlsState.camera becomes true
+                //this can cause flickering etc.
+                if(participant.screensUpdateDebouncer) {
+                    participant.screensUpdateDebouncer();
+                    return;
+                }
+                participant.screensUpdateDebouncer = Q.debounce(function () {
+                    if(participant.screens.length === 0) return;
+                    let cameraScreen = participant.screens.filter(function (o) {
+                        return !o.screensharing;
+                    })[0];
+                    let screensharingScreen = participant.screens.filter(function (o) {
+                        return o.screensharing === true;
+                    })[0];
+
+                    /* for (let i in participant.tracks) {
+                        let track = participant.tracks[i];
+                        if (track.kind != 'video') continue;
+                        if (!track.parentScreen) {
+                            attachVideoToScreen(track);
+                        }
+                    } */
+
+                    function swapScreensKeepingActive(screenToShow, screenToHide) {
+                        let sourceScreen = participant.screensByPorpose[screenToShow];
+                        if (participant.screensByPorpose[screenToShow].isRendered() && participant.screensByPorpose[screenToHide].isRendered()) {
+                            participant.screensByPorpose[screenToHide].hide();
+                        } else if (participant.screensByPorpose[screenToHide].isRendered() && !participant.screensByPorpose[screenToShow].isRendered()) {
+                            let screenToSwap = participant.screensByPorpose[screenToShow];
+                            participant.screensByPorpose[screenToShow] = participant.screensByPorpose[screenToHide]
+                            participant.screensByPorpose[screenToHide] = screenToSwap
+                        } else {
+                            participant.screensByPorpose[screenToShow].show();
+                            participant.screensByPorpose[screenToHide].hide();
+                        }
+
+                        if (participant.screensByPorpose[screenToHide]) {
+                            participant.screensByPorpose[screenToHide].moveAudioVisualization(participant.screensByPorpose[screenToShow]);
+                        }
+                        if(sourceScreen != participant.screensByPorpose[screenToShow]) {
+                            participant.screensByPorpose[screenToShow].videoTrack = sourceScreen.videoTrack;
+                            sourceScreen.videoTrack = null;
+                        }
+                       
+                        participant.screensByPorpose.cameraScreen.screensharing = false;
+                        participant.screensByPorpose.screensharingScreen.screensharing = true;
+                    }
+
+                    //console.log('updateScreenAccordingToContent roomScreens', roomScreens.length)
+                    if (viewMode != 'audio') {
+                        if (participant.localMediaControlsState.camera && participant.localMediaControlsState.screen) {
+                            if (participant.screensByPorpose.cameraScreen) participant.screensByPorpose.cameraScreen.show();
+                            if (participant.screensByPorpose.screensharingScreen) {
+                                participant.screensByPorpose.screensharingScreen.show();
+                                participant.screensByPorpose.screensharingScreen.moveAudioVisualization(participant.screensByPorpose.cameraScreen);
+                            }
+                        } else if (!participant.localMediaControlsState.camera && !participant.localMediaControlsState.screen) {
+                            swapScreensKeepingActive('cameraScreen', 'screensharingScreen');
+
+                        } else if (participant.localMediaControlsState.camera) {
+                            swapScreensKeepingActive('cameraScreen', 'screensharingScreen');
+                        } else if (participant.localMediaControlsState.screen) {
+                            swapScreensKeepingActive('screensharingScreen', 'cameraScreen');
+                        }
+                    } else {
+                        swapScreensKeepingActive('cameraScreen', 'screensharingScreen');
+                    }
+                    
+
+                    for (let i = participant.screens.length - 1; i >= 0; i--) {
+                        let screen = participant.screens[i];
+                        if (!screen.screensharing) {
+                            if (participant.localMediaControlsState.camera) {
+
+                                if (screen.videoTrack) {
+                                    let cameraIsActive = screen.videoTrack.active;
+                                    console.log('updateScreenAccordingToContent for', cameraIsActive, screen)
+
+                                    if (cameraIsActive) {
+                                        screensRendering.toggleLoader(null, screen);
+                                    } else if (participant.isLocal) {
+                                        screensRendering.toggleLoader('loading', screen);
+                                    } else {
+                                        screensRendering.toggleLoader('muted', screen);
+                                    }
+                                    if (screen.videoTrack.trackEl) {
+                                        screen.videoTrack.play();
+                                    }
+                                } else {
+                                    if (participant.isLocal) {
+                                        screensRendering.toggleLoader('loading', screen);
+                                    } else {
+                                        screensRendering.toggleLoader('muted', screen);
+                                    }
+                                }
+
+                                //if (!screen.isRendered()) addScreenToCommonList(screen);
+
+                            } else {
+                                screensRendering.toggleLoader(null, screen);
+                                /* if (participant.getActiveScreens().length > 1) {
+                                    removeScreenFromCommonList(screen);
+                                } else {
+                                    screensRendering.toggleLoader(null, screen);
+                                } */
+                            }
+
+                        } else {
+                            if (participant.localMediaControlsState.screen) {
+                                if (screen.videoTrack.active === false) {
+                                    screensRendering.toggleLoader('muted', screen);
+                                } else {
+                                    screensRendering.toggleLoader(null, screen);
+                                }
+                                //if (!screen.isRendered()) addScreenToCommonList(screen);
+                            } else {
+                                screensRendering.toggleLoader(null, screen);
+                                /* if (participant.getActiveScreens().length > 1) {
+                                    removeScreenFromCommonList(screen);
+                                } else if(screen.videoTrack && !screen.videoTrack.pendingScreensharing) {
+                                    screen.reset();
+                                    screensRendering.toggleLoader(null, screen);
+                                } */
+                            }
+                        }
+
+                        if (screen.activeScreenType == 'audio') {
+                            screen.fillAudioScreenWithAvatarOrVideo();
+                        } else {
+                            screen.fillVideoScreenWithAvatarOrVideo();
+                        }
+
+                        if (screen.videoTrack && screen.videoTrack.trackEl) fitScreenToVideo(screen.videoTrack.trackEl, screen);
+                    }
+                    //updateLayout();
+                    if(_controlsTool && _controlsTool.participantsListTool) _controlsTool.participantsListTool.updateItem(participant);
+                }, 100);
+                participant.screensUpdateDebouncer();           
+            }
 
             /**
              * Appends HTML media element of the track to existing screen
@@ -2027,29 +2303,14 @@
             function newTrackAdded(track, participant) {
                 log('newTrackAdded START', track, participant.screens.length, participant.isLocal);
                 if(participant.screens.length >= 1) log('newTrackAdded', participant.screens[0].tracks.length);
-                var trackParentScreen;
+                
                 if(track.kind == 'video') {
-                    if(track.parentScreen != null) {
-                        trackParentScreen = track.parentScreen;
-                    }  else if(participant.screens.length == 1 && participant.screens[0].tracks.length == 0){
-                        log('newTrackAdded if2');
-
-                        trackParentScreen = participant.screens[0];
-                    } else {
-                        log('newTrackAdded else');
-                        trackParentScreen = createRoomScreen(participant);
-                    }
-
-                    trackParentScreen.videoTrack = track;
-                    trackParentScreen.videoTrackEl = track.trackEl;
-                    trackParentScreen.videoCanvasEl = track.videoCanvasEl;
-                    //trackParentScreen.videoScreen.videoCon.appendChild(track.trackEl);
-
-                    if(trackParentScreen.activeScreenType == 'audio') {
-                        trackParentScreen.fillAudioScreenWithAvatarOrVideo();
-                    } else {
-                        trackParentScreen.fillVideoScreenWithAvatarOrVideo();
-                    }
+                    if(track.parentScreen != null) return null;
+                    var trackParentScreen = attachVideoToScreen(track);
+                    trackParentScreen.isActive = true;
+                    //addScreenToCommonList(trackParentScreen);
+                    log('newTrackAdded video', track, participant.screens.length, participant.isLocal);
+                    updateScreenAccordingToContent(participant);
                 } else if(!track.screensharing) {
                     if(participant.voiceMeterTools && Object.keys(participant.voiceMeterTools) != 0) {
                         log('newTrackAdded else if1');
@@ -2139,15 +2400,21 @@
                         
                     }
                 }
-
-
             }
 
 
             function onParticipantConnected(participant) {
                 log('onParticipantConnected', participant,participant.isLocal)
 
-                if(participant.screens.length == 0) {
+                if (!participant.screensByPorpose.screensharingScreen) {
+                    participant.screensByPorpose.screensharingScreen = createRoomScreen(participant, true);
+                }
+                if (!participant.screensByPorpose.cameraScreen) {
+                    participant.screensByPorpose.cameraScreen = createRoomScreen(participant);
+                }
+                updateScreenAccordingToContent(participant);
+                /* if(participant.screens.length == 0) {
+                    
                     var newScreen = createRoomScreen(participant);
                     if(!(webrtcSignalingLib.limits && (webrtcSignalingLib.limits.audio || webrtcSignalingLib.limits.video))) {
                         addScreenToCommonList(newScreen);
@@ -2156,77 +2423,12 @@
                     for(let s in participant.screens) {
                         addScreenToCommonList(participant.screens[s]);
                     }
-                }
+                } */
             }
 
             function onParticipantDisconnected(participant) {
                 screensRendering.removeScreensByParticipant(participant, true);
                 //addScreenToCommonList(newScreen);
-            }
-
-            function videoTrackIsAdding(track, participant) {
-                if(track.parentScreen != null) return;
-
-                var screenToAttach;
-                if(track.kind == 'video' && track.screensharing) {
-                    log('videoTrackIsAdding: screensharing', participant.screens);
-
-                    if(!participant.isLocal) {
-                        screenToAttach = participant.screens.filter(function (scrn) {
-                            return scrn.screensharing == true && !scrn.hasLiveTracks('video');
-                        })[0];
-
-                        //if remote user connects to room after screensharingStarting event (and skips this event, which prepares screen for screensharing)
-                        if(!screenToAttach) {
-                            screenToAttach = participant.screens.filter(function (scrn) {
-                                return !scrn.hasLiveTracks('video');
-                            })[0];
-                        }
-                    } else {
-                        screenToAttach = participant.screens.filter(function (scrn) {
-                            return !scrn.hasLiveTracks('video');
-                        })[0];
-                    }
-
-                    if(!screenToAttach) {
-                        screenToAttach = createRoomScreen(participant);
-                    }
-                    track.parentScreen = screenToAttach;
-                    screenToAttach.videoTrack = track;
-                    screenToAttach.videoTrackEl = track.trackEl;
-                } else if(track.kind == 'video') {
-                    log('videoTrackIsAdding: regular video', participant.isLocal);
-
-                    for(var s in participant.screens) {
-                        log('videoTrackIsAdding for', participant.screens[s].hasLiveTracks('video', true))
-                        if(!participant.screens[s].screensharing && !participant.screens[s].hasLiveTracks('video', true)) {
-                            screenToAttach = participant.screens[s];
-                            break;
-                        }
-                    }
-                    log('videoTrackIsAdding: screenToAttach', screenToAttach);
-
-
-                    if(!screenToAttach) {
-                        screenToAttach = createRoomScreen(participant);
-                    }
-
-                    track.parentScreen = screenToAttach;
-                    if(screenToAttach.videoTrackEl != null) {
-                        if(screenToAttach.videoTrackEl.parentNode) screenToAttach.videoTrackEl.parentNode.removeChild(screenToAttach.videoTrackEl)
-                    }
-                    screenToAttach.videoTrack = track;
-                    screenToAttach.videoTrackEl = track.trackEl;
-
-                }
-
-                if(screenToAttach != null) screenToAttach.screensharing = track.screensharing == true ? true : false;
-
-                track.participant = participant;
-
-                if(screenToAttach != null) screenToAttach.tracks.push(track);
-
-                showLoader('videoTrackIsBeingAdded', {screen: screenToAttach, participant: participant});
             }
 
             /**
@@ -2257,13 +2459,13 @@
                                 let tool = this;
                                 tool.state.keepRatioBasedOnElement = {
                                     get width() {
-                                        if(screen.videoTrackEl) {
+                                        if(screen.videoTrack && screen.videoTrack.trackEl) {
                                             return screen.screenEl.getBoundingClientRect().width;
                                         }
                                         return null
                                     },
                                     get height() {
-                                        if(screen.videoTrackEl) {
+                                        if(screen.videoTrack && screen.videoTrack.trackEl) {
                                             return screen.screenEl.getBoundingClientRect().height;
                                         }
                                         return null
@@ -2302,13 +2504,13 @@
              */
             function fitScreenToVideo(videoEl, screen) {
                 log('fitScreenToVideo');
-                if(videoEl.videoHeight != null && videoEl.videoWidth != null && videoEl.videoHeight != 0 && videoEl.videoWidth != 0 && videoEl.parentNode != null) {
+                if(videoEl.videoHeight != null && videoEl.videoWidth != null && videoEl.videoHeight != 0 && videoEl.videoWidth != 0 && screen.videoScreen.videoCon != null) {
 
                     if (videoEl.videoHeight > videoEl.videoWidth) {
-                        if ((layoutState.currentScreensMode == modes.maximized || layoutState.currentScreensMode == modes.floating) && !videoEl.parentNode.classList.contains('isVertical')) videoEl.parentNode.classList.add('isVertical');
+                        if ((layoutState.currentScreensMode == modes.maximized || layoutState.currentScreensMode == modes.floating) && !screen.videoScreen.videoCon.classList.contains('isVertical')) screen.videoScreen.videoCon.classList.add('isVertical');
                         videoEl.className = 'isVertical';
                     } else if (videoEl.videoWidth) {
-                        if ((layoutState.currentScreensMode ==  modes.maximized || layoutState.currentScreensMode == modes.floating) && !videoEl.parentNode.classList.contains('isHorizontal')) videoEl.parentNode.classList.add('isHorizontal');
+                        if ((layoutState.currentScreensMode ==  modes.maximized || layoutState.currentScreensMode == modes.floating) && !screen.videoScreen.videoCon.classList.contains('isHorizontal')) screen.videoScreen.videoCon.classList.add('isHorizontal');
                         videoEl.className = 'isHorizontal';
                     }
                 }
@@ -2452,44 +2654,16 @@
              * Shows loader on participant's screen when new video is being added or changed.
              * @method showLoader
              * @param {String} [loaderName] Name of loader that depends on what action happened (camera toggling etc).
-             * @param {Object} [participant] Participant on whose screen loader should be displayed.
+             * @param {Object} [screen] Screen to show loader in
              */
-            function showLoader(loaderName, usefulData) {
-                log('showLoader', loaderName, usefulData)
+            function showLoader(loaderName, screen) {
+                log('showLoader', loaderName, screen)
 
-                var participant = usefulData.participant;
-                var screen;
-                if(usefulData.screen != null) {
-                    screen = usefulData.screen;
-                } else {
-                    screen = participant.screens.filter(function (scrn) {
-                        return (scrn.screensharing == true && !scrn.hasLiveTracks('video'));
-                    })[0];
-                    log('showLoader screen 1', screen)
-
-                    if(screen == null) {
-                        screen = participant.screens.filter(function (scrn) {
-                            return !scrn.screensharing;
-                        })[0];
-                    }
-                }
-
-                log('showLoader', screen,  participant.screens.length)
-                if(screen == null) return;
-                if(screen.screenEl == null) {
-                    log('showLoader createRoomScreen')
-
-                    screensRendering.createRoomScreen(screen);
-                }
-
-
-                if(loaderName == 'videoTrackIsBeingAdded' || loaderName == 'beforeCamerasToggle') {
-                    if(screen != null) screen.videoIsChanging = true;
-                    participant.videoIsChanging = true;
-                    var loader = screen.screenEl.querySelector('.spinner-load');
+                if(loaderName == 'loading') {
+                    var loader = screen.screenEl.querySelector('.webrtc-loader-loading');
                     if(loader != null) return;
                     var loaderCon = document.createElement('DIV');
-                    loaderCon.className = 'spinner-load';
+                    loaderCon.className = 'spinner-load webrtc-loader-loading';
                     loaderCon.innerHTML = '<div class="sk-circle">\n' +
                         '  <div class="sk-circle1 sk-child"></div>\n' +
                         '  <div class="sk-circle2 sk-child"></div>\n' +
@@ -2506,23 +2680,20 @@
                         '</div>';
 
                     screen.screenEl.appendChild(loaderCon);
-                } else if(loaderName == 'videoMuted') {
-                    if(participant.isLocal) return;
-                    var loader = screen.screenEl.querySelector('.connect-spinner-con');
+                } else if(loaderName == 'muted') {
+                    var loader = screen.screenEl.querySelector('.webrtc-loader-muted');
                     if(loader != null) return;
                     var loaderCon = document.createElement('DIV');
-                    loaderCon.className = 'connect-spinner-con';
+                    loaderCon.className = 'connect-spinner-con webrtc-loader-muted';
                     var loader = document.createElement('DIV');
                     loader.className = 'connect-spinner spinner-bounce-middle';
                     loaderCon.appendChild(loader);
                     if(screen.videoScreen.videoCon != null) screen.videoScreen.videoCon.appendChild(loaderCon);
-                } else if(loaderName == 'screensharingStarting') {
-                    if(screen != null) screen.videoIsChanging = true;
-                    participant.videoIsChanging = true;
-                    var loader = screen.screenEl.querySelector('.spinner-load');
+                } else if(loaderName == 'screen-start') {
+                    var loader = screen.screenEl.querySelector('.webrtc-loader-screen-start');
                     if(loader != null) return;
                     var loaderCon = document.createElement('DIV');
-                    loaderCon.className = 'spinner-load';
+                    loaderCon.className = 'spinner-load webrtc-loader-screen-start';
                     var loaderIcon = document.createElement('DIV');
                     loaderIcon.className = 'Media_webrtc_screen-sharing';
                     loaderIcon.innerHTML = '<svg version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px"    viewBox="130.35 175.058 235.692 150.425"    enable-background="new 130.35 175.058 235.692 150.425" xml:space="preserve">  <path shape-rendering="auto" image-rendering="auto" color-rendering="auto" fill="#FFFFFF" d="M153.86,175.058   c-6.743,0-12.271,5.542-12.271,12.285v110.45c0,6.743,5.528,12.271,12.271,12.271h188.672c6.742,0,12.271-5.527,12.271-12.271   V187.343c0-6.743-5.527-12.285-12.271-12.285L153.86,175.058L153.86,175.058z M153.86,182.085h188.672   c2.971,0,5.243,2.285,5.243,5.257v110.45c0,2.972-2.272,5.243-5.243,5.243H153.86c-2.971,0-5.243-2.271-5.243-5.243V187.343   C148.617,184.371,150.889,182.085,153.86,182.085L153.86,182.085z"/>  <path fill="#FFFFFF" d="M130.35,312.092c0,7.418,5.123,13.391,11.483,13.391H354.56c6.36,0,11.482-5.973,11.482-13.391H130.35z    M265.75,316.858h-35.101c-0.542,0-0.978-0.437-0.978-0.978s0.436-0.979,0.978-0.979h35.101c0.542,0,0.978,0.436,0.978,0.979   C266.728,316.422,266.292,316.858,265.75,316.858z"/>  <path fill="#FFFFFF" d="M193.391,291.705c-0.146,0-0.294-0.021-0.44-0.063c-0.729-0.214-1.198-0.92-1.113-1.675   c7.413-65.442,58.168-70.528,73.548-70.528c1.435,0,2.632,0.042,3.541,0.09v-20.55c0-0.63,0.379-1.199,0.961-1.442   c0.58-0.242,1.252-0.113,1.701,0.332l32.512,32.179c0.296,0.293,0.463,0.694,0.463,1.111s-0.167,0.817-0.465,1.111l-32.512,32.114   c-0.448,0.443-1.119,0.575-1.7,0.33c-0.581-0.242-0.96-0.812-0.96-1.441v-20.548c-1.78-0.149-3.449-0.185-4.634-0.185   c-13.734,0-48,4.706-69.501,48.296C194.523,291.378,193.973,291.705,193.391,291.705z"/>  </svg>';
@@ -2544,53 +2715,29 @@
              * Hide loader that has shown previously.
              * @method hideLoader
              * @param {String} [loaderName] Name of loader that depends on what action happened (camera toggling etc).
-             * @param {Object} [participant] Participant on whose screen loader should be displayed.
+             * @param {Object} [participant] Screen to hide loader in
              */
-            function hideLoader(loaderName, usefulData) {
-                log('hideLoader', loaderName, usefulData)
+            function hideLoader(loaderName, screen) {
+                log('hideLoader', loaderName, screen)
+                var loader = screen.screenEl.querySelector('.webrtc-loader-' + loaderName);
+                if (loader != null && loader.parentNode != null) loader.parentNode.removeChild(loader);
+            }
 
-                var participant = usefulData.participant;
-                var screens = [];
-                if(usefulData.screen != null) {
-                    screens.push(usefulData.screen);
-                } else {
-                    screens = participant.screens;
-                }
-                log('hideLoader screens', screens)
+            function toggleLoader(loaderName, screen) {
+                let loaders = [
+                    'loading',
+                    'muted',
+                    'screen-start'
+                ];
 
-                if(screens.length == 0) return;
-
-                var i, screen;
-                for(i = 0; screen = screens[i]; i++) {
-                    if(screen.screenEl == null) continue;
-                    log('hideLoader for', screen)
-
-                    screen.videoIsChanging = false;
-                    participant.videoIsChanging = false;
-                    if(loaderName == 'screensharingFailed' || loaderName == 'videoTrackLoaded' || loaderName == 'afterCamerasToggle') {
-                        var loader = screen.screenEl.querySelector('.spinner-load');
-                        if(loader != null && loader.parentNode != null) loader.parentNode.removeChild(loader);
-                    } else if(loaderName == 'videoUnmuted') {
-                        if(participant.isLocal) return;
-                        var loader = screen.screenEl.querySelector('.connect-spinner-con');
-                        if(loader != null && loader.parentNode != null) loader.parentNode.removeChild(loader);
-                    }
-
-                    log('hideLoader for check', loaderName == 'screensharingFailed', screen.screensharing, !screen.hasLiveTracks('video'))
-
-                    if(loaderName == 'screensharingFailed' && screen.screensharing && !screen.hasLiveTracks('video')){
-                        log('cancel screensharing screen', screen)
-                        screen.screensharing = false;
-                        if(participant.screens.length > 1) {
-                            screen.hide();
-                        }
-                        if(layoutState.currentModeChangedByUser === false) {
-                            switchToPreviousScreensMode();
-                        }
-                        screensRendering.updateLayout();
-                    }
+                for(let i in loaders) {
+                    if(loaderName != null && loaders[i] == loaderName) continue;
+                    hideLoader(loaders[i], screen);
                 }
 
+                if(loaderName) {
+                    showLoader(loaderName, screen);
+                }
             }
 
             /**
@@ -2688,6 +2835,7 @@
                 } */
                 //console.log('switchScreensMode START', modeName, layoutState.currentScreensMode)
                 //console.trace();
+
                 layoutState.previousScreensMode = layoutState.currentScreensMode;
                 layoutState.currentScreensMode = modeName;
                 layoutState.currentModeChangedByUser = changedByUserInteraction !== false;
@@ -2772,6 +2920,7 @@
                             log('switchScreenType fortchScreenType for', s)
 
                             pScreens[s].switchToVideoScreen();
+                            //updateScreenAccordingToContent(participants[p]);
                         }
                     }
                 } else if(modeToSwitchTo == 'audio') {
@@ -2782,6 +2931,8 @@
 
                             pScreens[s].switchToAudioScreen();
                         }
+
+                        //updateScreenAccordingToContent(participants[p]);
                     }
 
                 }
@@ -2940,10 +3091,6 @@
                         } else if (!screen.screenEl.classList.contains(maximizedScreenClass) && screen == activeScreen && !isMinimizedLayout) {
                             screen.screenEl.classList.add(maximizedScreenClass);
                         }
-
-                        /*if(!_roomsMedia.contains(screen.screenEl)) {
-							if(screen.videoTrackEl != null && screen.videoTrackEl.videoWidth == 0 && screen.videoTrackEl.videoHeight == 0) screen.videoTrackEl.style.display = 'none';
-						}*/
 
                         if(!Q.info.isMobile) {
                             elements.push(screen.screenEl);
@@ -3109,10 +3256,6 @@
                         if(!screen.screenEl.classList.contains(screenClass)) {
                             screen.screenEl.classList.add(screenClass);
                         }
-
-                        /*if(!_roomsMedia.contains(screen.screenEl)) {
-                            if(screen.videoTrackEl != null && screen.videoTrackEl.videoWidth == 0 && screen.videoTrackEl.videoHeight == 0) screen.videoTrackEl.style.display = 'none';
-                        }*/
 
                         elements.push(screen.screenEl);
                     }
@@ -3668,8 +3811,8 @@
                     for (i = 0; i < count; i++) {
                         var screen = roomScreens[i];
                         var screenElRect = screen.screenEl.getBoundingClientRect();
-                        var videoWidth = screen.videoTrackEl != null && screen.videoTrackEl.videoWidth != 0 ? screen.videoTrackEl.videoWidth : 0
-                        var videoHeight = (screen.videoTrackEl != null && screen.videoTrackEl.videoHeight != 0 ? screen.videoTrackEl.videoHeight : 0);
+                        var videoWidth = screen.videoTrack != null && screen.videoTrack.trackEl && screen.videoTrack.trackEl.videoWidth != 0 ? screen.videoTrack.trackEl.videoWidth : 0
+                        var videoHeight = (screen.videoTrack != null && screen.videoTrack.trackEl && screen.videoTrack.trackEl.videoHeight != 0 ? screen.videoTrack.trackEl.videoHeight : 0);
 
                         //if video element has width and height, rect's proportions will be based on the size of video
                         var newRectSize = null;
@@ -3840,8 +3983,8 @@
                             for (i = i+1; i < count; i++) {
                                 var screen = roomScreens[i];
 
-                                var videoWidth = screen.videoTrackEl != null && screen.videoTrackEl.videoWidth != 0 ? screen.videoTrackEl.videoWidth : 0
-                                var videoHeight = (screen.videoTrackEl != null && screen.videoTrackEl.videoHeight != 0 ? screen.videoTrackEl.videoHeight : 0);
+                                var videoWidth = screen.videoTrack != null && screen.videoTrack.trackEl != null && screen.videoTrack.trackEl.videoWidth != 0 ? screen.videoTrack.trackEl.videoWidth : 0
+                                var videoHeight = (screen.videoTrack != null && screen.videoTrack.trackEl != null && screen.videoTrack.trackEl.videoHeight != 0 ? screen.videoTrack.trackEl.videoHeight : 0);
 
                                 //if video element has width and height, rect's proportions will be based on the size of video
                                 var newRectSize = null;
@@ -3949,8 +4092,8 @@
 
                                 let prevRow = rectsRows[rectsRows.length - 1];
                                 var screenElRect = screen.screenEl.getBoundingClientRect();
-                                var videoWidth = screen.videoTrackEl != null && screen.videoTrackEl.videoWidth != 0 ? screen.videoTrackEl.videoWidth : 0
-                                var videoHeight = (screen.videoTrackEl != null && screen.videoTrackEl.videoHeight != 0 ? screen.videoTrackEl.videoHeight : 0);
+                                var videoWidth = screen.videoTrack != null && screen.videoTrack.trackEl != null && screen.videoTrack.trackEl.videoWidth != 0 ? screen.videoTrack.trackEl.videoWidth : 0
+                                var videoHeight = (screen.videoTrack != null && screen.videoTrack.trackEl != null && screen.videoTrack.trackEl.videoHeight != 0 ? screen.videoTrack.trackEl.videoHeight : 0);
 
                                 //if video element has width and height, rect's proportions will be based on the size of video
                                 var newRectSize = null;
@@ -4264,8 +4407,8 @@
                             }
                         }
 
-                        var videoWidth = screen.videoTrackEl != null && screen.videoTrackEl.videoWidth != 0 ? screen.videoTrackEl.videoWidth : 0
-                        var videoHeight = (screen.videoTrackEl != null && screen.videoTrackEl.videoHeight != 0 ? screen.videoTrackEl.videoHeight : 0);
+                        var videoWidth = screen.videoTrack != null && screen.videoTrack.trackEl != null && screen.videoTrack.trackEl.videoWidth != 0 ? screen.videoTrack.trackEl.videoWidth : 0
+                        var videoHeight = (screen.videoTrack != null && screen.videoTrack.trackEl != null && screen.videoTrack.trackEl.videoHeight != 0 ? screen.videoTrack.trackEl.videoHeight : 0);
 
 
                         if(!screenExists) {
@@ -4465,8 +4608,9 @@
                         } else if (align == 'top' || align == 'topleft' || align == 'topright' || align == 'top-full') {
                             baseHeight = parentHeight - (maxY + spaceBetween) - 50;
                         }
-                        var videoWidth = typeof activeScreen != 'undefined' && activeScreen.videoTrackEl != null && activeScreen.videoTrackEl.videoWidth != 0 ? activeScreen.videoTrackEl.videoWidth : 480;
-                        var videoHeight = typeof activeScreen != 'undefined' && activeScreen.videoTrackEl != null && activeScreen.videoTrackEl.videoHeight != 0 ? activeScreen.videoTrackEl.videoHeight : 270;
+                        var videoTrack = typeof activeScreen != 'undefined' && activeScreen.videoTrack != null && activeScreen.videoTrack.trackEl != null;
+                        var videoWidth = videoTrack && activeScreen.videoTrack.trackEl.videoWidth != 0 ? activeScreen.videoTrack.trackEl.videoWidth : 480;
+                        var videoHeight = videoTrack && activeScreen.videoTrack.trackEl.videoHeight != 0 ? activeScreen.videoTrack.trackEl.videoHeight : 270;
 
                         var mainScreenSize = getElementSizeKeepingRatio({
                             width: videoWidth,
@@ -6238,7 +6382,7 @@
                 }
 
                 if(!counter && !track.screensharing) {
-                    screensRendering.showLoader('videoMuted', {screen: track.parentScreen, participant: participant});
+                    screensRendering.showLoader('muted', {screen: track.parentScreen, participant: participant});
                 }
 
                 screensRendering.hideLoader('videoTrackLoaded', {screen: track.parentScreen, participant: participant});
@@ -6252,7 +6396,7 @@
 
                 log('onVideoMute: screens.length',  participant.screens.length);
                 let actionDone = false;
-                if(participant.screens.length == 1 && !track.parentScreen.hasLiveTracks('video', shouldBeUnmuted)) {
+                if(participant.screens.length == 1 && !track.parentScreen.hasLiveTracks('video')) {
                     log('onVideoMute: 1', track.stream.active, track.parentScreen.hasLiveTracks('video'), track.parentScreen.tracks);
 
                     track.parentScreen.fillVideoScreenWithAvatarOrVideo();
@@ -6262,7 +6406,7 @@
                     }
                     actionDone = true;
                    
-                } else if(participant.screens.length > 1 && !track.parentScreen.hasLiveTracks('video', shouldBeUnmuted)) {
+                } else if(participant.screens.length > 1 && !track.parentScreen.hasLiveTracks('video')) {
                     log('onVideoMute: 2');
                     removeScreenFromCommonList(track.parentScreen, true);
                     if(track.parentScreen.screensharing) {
@@ -6304,12 +6448,7 @@
                     return;
                 }
 
-                if(track.parentScreen.activeScreenType == 'audio') {
-                    track.parentScreen.fillAudioScreenWithAvatarOrVideo();
-                    return;
-                } else {
-                    track.parentScreen.fillVideoScreenWithAvatarOrVideo();
-                }
+                updateScreenAccordingToContent(track.participant);
 
                 //probably (not sure) we need to append HTMLVideoElement to the DOM first (by calling fillVideo(Audio)ScreenWithAvatarOrVideo()) and then call .play() on it
                 //otherwise it may not work
@@ -6334,28 +6473,28 @@
 
             function onVideoTrackLoaded(track) {
                 log('onVideoTrackLoaded', track)
-                if(track.parentScreen == null || track.kind != 'video') return;
+                /* if(track.active === false || track.parentScreen == null || track.kind != 'video') return;
                 track.parentScreen.isActive = true;
 
                 addScreenToCommonList(track.parentScreen);
                 updateLayout();
 
-                hideLoader('videoTrackLoaded', {screen: track.parentScreen, participant: track.parentScreen.participant});
-
-                if(track.trackEl) {
-                    fitScreenToVideo(track.trackEl, track.parentScreen);
-                    track.play();
-                }
+                updateScreenAccordingToContent(track.participant); */
             }
 
-            function onScreensharingStarting(e) {
-                let videoTracks = e.participant.videoTracks(true);
-                if(videoTracks.length != 0) {
-                    var screenForScreensharing = createRoomScreen(e.participant);
-                    screenForScreensharing.screensharing = true;
-                } else {
-                    e.participant.screens[0].screensharing = true;
+            function onScreensharingStarting(e) {                
+                let screenForScreensharing;
+                let screensharingTrack = e.participant.tracks.filter(function (scrn) {
+                    return scrn.screensharing == true;
+                })[0];
+
+                screensharingTrack.pendingScreensharing = true;
+                if (!screensharingTrack.parentScreen) {
+                    screenForScreensharing = attachVideoToScreen(screensharingTrack);
+                    if(!screenForScreensharing) screenForScreensharing = screensharingTrack.parentScreen = createRoomScreen(e.participant, true);
+                    
                 }
+                screensRendering.toggleLoader('screen-start', screensharingTrack.parentScreen);
             }
 
             function onSomeonesCameraEnabled(participant) {
@@ -6442,13 +6581,14 @@
                 on:on,
                 createRoomScreen:createRoomScreen,
                 removeParticipantsScreens:removeParticipantsScreens,
-                videoTrackIsAdding:videoTrackIsAdding,
                 newTrackAdded:newTrackAdded,
+                updateScreenAccordingToContent:updateScreenAccordingToContent,
                 fitScreenToVideo:fitScreenToVideo,
                 updateLocalScreenClasses:updateLocalScreenClasses,
                 disableLoudesScreenMode:disableLoudesScreenMode,
                 showLoader:showLoader,
                 hideLoader:hideLoader,
+                toggleLoader:toggleLoader,
                 switchScreensMode:switchScreensMode,
                 switchToPreviousScreensMode:switchToPreviousScreensMode
             };
@@ -6891,97 +7031,78 @@
             webrtcSignalingLib.event.on('trackAdded', function (e) {
                 log('track added', e)
                 screensRendering.newTrackAdded(e.track, e.participant);
-                //screensRendering.updateLayout();
-
-
-                //screensRendering.newTrackAdded(e.track);
             });
 
             webrtcSignalingLib.event.on('trackMuted', function (e) {
                 log('track muted', e)
                 if(e.track.kind == 'video') {
-                    screensRendering.onVideoMute(e.track, e.participant);
+                    //screensRendering.onVideoMute(e.track, e.participant);
+                    screensRendering.updateScreenAccordingToContent(e.participant);
+                    screensRendering.updateLayout();
                 }
             });
 
             webrtcSignalingLib.event.on('trackUnmuted', function (e) {
                 log('track unmuted', e)
                 if(e.track.kind == 'video') {
-                    screensRendering.onVideoUnMute(e.track);
+                    //screensRendering.onVideoUnMute(e.track);
+                    screensRendering.updateScreenAccordingToContent(e.participant);
+                    screensRendering.updateLayout();
                 }
             });
 
             webrtcSignalingLib.event.on('videoTrackIsBeingAdded', function (e) {
                 log('video track is being added', e)
-                screensRendering.videoTrackIsAdding(e.track, e.participant);
+                //screensRendering.updateLayout();
+            });
+
+            webrtcSignalingLib.event.on('trackStateChanged', function (e) {
+                log('video track is being added', e)
+                screensRendering.newTrackAdded(e.track, e.participant);
+                screensRendering.onVideoTrackLoaded(e.track);
+                screensRendering.updateScreenAccordingToContent(e.participant);
+                screensRendering.updateLayout();
+            });
+            webrtcSignalingLib.event.on('remoteCameraDisabled', function (e) {
+                screensRendering.updateScreenAccordingToContent(e.participant);
                 screensRendering.updateLayout();
             });
 
             webrtcSignalingLib.event.on('videoTrackLoaded', function (e) {
-                log('video track loaded', e)
+                log('video track loaded', e, e.track.trackEl.videoWidth)
+                screensRendering.newTrackAdded(e.track, e.track.participant);
                 screensRendering.onVideoTrackLoaded(e.track);
+                if(e.track.participant) screensRendering.updateScreenAccordingToContent(e.track.participant);
+                screensRendering.updateLayout();
             });
 
             webrtcSignalingLib.event.on('remoteScreensharingStarting', function (e) {
                 log('screen sharing is being started', e)
                 screensRendering.onScreensharingStarting(e);
-                screensRendering.showLoader('screensharingStarting', {participant: e.participant});
             });
 
             webrtcSignalingLib.event.on('remoteScreensharingStarted', function (e) {
                 log('screen sharing is started', e)
-
-                var handleScreensharring = function() {
-                    let tracks = e.participant.tracks;
-                    let screensharingTrack;
-                    for (let i in tracks) {
-                        if(!tracks[i].stream) continue;    
-                        if(tracks[i].stream.id == e.content.streamId) {
-                            screensharingTrack = tracks[i];
-                        }
-                    }
-                    //console.log('checkIfScreensharingTrackAdded', screensharingTrack);
-                    if(!screensharingTrack) {
-                        return false;
-                    }
-                    
-
-                    let currentViewMode = screensRendering.layoutState.currentScreensMode;
-                    let currentViewModeIsRight = false;
-                    if(Q.info.isMobile) {
-                        if(currentViewMode == screensRendering.modes.maximized) currentViewModeIsRight = true
-                    } else {
-                        if(currentViewMode == screensRendering.modes.fullScreen) currentViewModeIsRight = true
-                    }
-                    if(screensharingTrack.parentScreen && screensharingTrack.parentScreen.screensharing && currentViewModeIsRight) {
-                        return true
-                    };
-    
-                    screensRendering.switchScreensMode('fullScreen', screensharingTrack.parentScreen);
-                    
-                    screensRendering.updateLayout();
-
-                    return true;
-                }
-
-                var checkIfScreensharingTrackAdded = function () {
-                    setTimeout(function () {
-                        if (!handleScreensharring()) {
-                            checkIfScreensharingTrackAdded();
-                        }
-                    }, 500);
-                }
-
-                if(!handleScreensharring()) {
-                    checkIfScreensharingTrackAdded();
-                }                
+                screensRendering.updateScreenAccordingToContent(e.participant);
+                let screensharingScreen = e.participant.screens.filter(function (scrn) {
+                    return scrn.screensharing == true;
+                })[0];
+                if(!screensharingScreen) return
+                screensharingScreen.videoTrack.pendingScreensharing = false;
+                screensRendering.switchScreensMode('fullScreen', screensharingScreen);
             });
 
             webrtcSignalingLib.event.on('afterCamerasToggle', function (e) {
-                screensRendering.hideLoader('afterCamerasToggle', {participant: e.participant});
+                let mainScreen = participant.screens.filter(function (scrn) {
+                    return !scrn.screensharing;
+                })[0];
+                screensRendering.toggleLoader(null, mainScreen);
             });
             webrtcSignalingLib.event.on('beforeCamerasToggle', function (e) {
-                screensRendering.showLoader('beforeCamerasToggle', {participant: e.participant});
+                let mainScreen = participant.screens.filter(function (scrn) {
+                    return !scrn.screensharing;
+                })[0];
+                screensRendering.toggleLoader('loading', mainScreen);
             });
             webrtcSignalingLib.event.on('screensharingStarted', function (e) {
                 log('screen sharing started', e)
@@ -6989,17 +7110,38 @@
             });
             webrtcSignalingLib.event.on('remoteScreensharingFailed', function (e) {
                 log('screen sharing failed')
-                screensRendering.hideLoader('screensharingFailed', {participant: e.participant});
+
+                for(let i = e.participant.screens.length - 1; i >= 0; i--) {
+                    let screen = e.participant.screens[i];
+                    if(!screen.screensharing || screen.hasLiveTracks('video')) continue;
+                    screen.screensharing = false;
+                    screensRendering.toggleLoader(null, screen);
+                    if (e.participant.getActiveScreens().length > 1) {
+                        //screen.reset();
+                        screensRendering.removeScreenFromCommonList(screen, true);
+                    } else {
+                        //screen.reset();
+                    }
+                    
+                    if(e.participant) screensRendering.updateScreenAccordingToContent(e.participant);
+                    if (screensRendering.layoutState.currentModeChangedByUser === false) {
+                        screensRendering.switchToPreviousScreensMode();
+                    }
+                    //screensRendering.updateLayout();
+                    break;
+                }
             });
             webrtcSignalingLib.event.on('screensharingStopped', function (e) {
                 //screensharingStopped is local only event that is fired when localParticipant stops sharing screen
                 log('screen sharing stopped')
-                let usersScreens = webrtcSignalingLib.localParticipant().screens;
-                for(let s in usersScreens) {
+                /*let usersScreens = webrtcSignalingLib.localParticipant().screens;
+                 for(let s in usersScreens) {
                     if(usersScreens[s].screensharing && usersScreens.length > 1) {
                         usersScreens[s].remove();
                     }
-                }
+                } */
+                if(e.participant) screensRendering.updateScreenAccordingToContent(e.participant);
+
                 screensRendering.updateLayout();
             });
             webrtcSignalingLib.event.on('cameraRequested', function (e) {
@@ -7032,6 +7174,21 @@
                 for(let i in localParticipant.voiceMeterTools) {
                     localParticipant.voiceMeterTools[i].resume();
                 }
+            })
+            webrtcSignalingLib.event.on('cameraDisabled', function (e) {
+                let localParticipant = webrtcSignalingLib.localParticipant();
+                screensRendering.updateScreenAccordingToContent(localParticipant);
+                screensRendering.updateLayout();
+            })
+            webrtcSignalingLib.event.on('cameraEnabled', function (e) {
+                let localParticipant = webrtcSignalingLib.localParticipant();
+                screensRendering.updateScreenAccordingToContent(localParticipant);
+                screensRendering.updateLayout();
+            })
+            webrtcSignalingLib.event.on('screensharingEnabled', function (e) {
+                let localParticipant = webrtcSignalingLib.localParticipant();
+                screensRendering.updateScreenAccordingToContent(localParticipant);
+                screensRendering.updateLayout();
             })
             webrtcSignalingLib.event.on('limitsTurnedOn', function (e) {
                 if(webrtcSignalingLib.localMediaControls.micIsEnabled() && webrtcSignalingLib.localMediaControls.cameraIsEnabled()) {

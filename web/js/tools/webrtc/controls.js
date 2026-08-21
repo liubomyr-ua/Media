@@ -400,6 +400,9 @@
                 tool.webrtcSignalingLib.event.on('cameraDisabled', function () {
                     tool.updateControlBar();
                 });
+                tool.webrtcSignalingLib.event.on('screensharingEnabled', function () {
+                    tool.updateControlBar();
+                });
                 tool.webrtcSignalingLib.event.on('cameraToggled', function () {
                     tool.updateControlBar();
                 });

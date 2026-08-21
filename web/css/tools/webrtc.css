@@ -1196,6 +1196,13 @@
     justify-content: center;
     align-items: center;
 }
+.Media_webrtc_desktop-screen  .Media_webrtc_chat-participant .Media_webrtc_chat-participant-video .Media_webrtc_chat-participant-inavatar .Media_webrtc_chat-participant-wr-avatar {
+    height:100%;
+    width:100%;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+}
 .Media_webrtc_desktop-screen  .Media_webrtc_chat-participant .Media_webrtc_chat-participant-video img {
     object-fit: cover;
     object-position: center;

@@ -573,7 +573,7 @@
                 videoinputList.appendChild(tool.turnOnCameraBtn.button);
                 if (!Q.info.useTouchEvents) videoinputList.appendChild(tool.startScreenSharingBtn.button);
                 if (!Q.info.useTouchEvents && urlToOpen) videoinputList.appendChild(tool.startScreenNewWindowBtn.button);
-                if (!Q.info.useTouchEvents) videoinputList.appendChild(tool.startAnotherScreenSharingBtn.button);
+                //if (!Q.info.useTouchEvents) videoinputList.appendChild(tool.startAnotherScreenSharingBtn.button);
                 if (tool.webrtcUserInterface.getOptions().showScreenSharingInSeparateScreen && !Q.info.useTouchEvents) videoinputList.appendChild(tool.stopScreenSharingBtn.button);
                 if ((Q.info.useTouchEvents) && typeof cordova != 'undefined') videoinputList.appendChild(tool.startMobileScreenSharingBtn.button);
                 videoinputList.appendChild(tool.turnOffCameraBtn.button);

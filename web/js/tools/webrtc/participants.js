@@ -134,6 +134,18 @@
                 webrtcSignalingLib.event.on('micDisabled', function () {
                     tool.updateItem(webrtcSignalingLib.localParticipant());
                 });
+                webrtcSignalingLib.event.on('cameraEnabled', function () {;
+                    tool.updateItem(webrtcSignalingLib.localParticipant());
+                });
+                webrtcSignalingLib.event.on('cameraDisabled', function () {
+                    tool.updateItem(webrtcSignalingLib.localParticipant());
+                });
+                webrtcSignalingLib.event.on('screensharingEnabled', function () {
+                    tool.updateItem(webrtcSignalingLib.localParticipant());
+                });
+                webrtcSignalingLib.event.on('screensharingStopped', function () {
+                    tool.updateItem(webrtcSignalingLib.localParticipant());
+                });
                 webrtcSignalingLib.event.on('audioMuted', function (participant) {;
                     tool.updateItem(participant);
                 });

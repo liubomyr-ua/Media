@@ -190,6 +190,19 @@ Q.Media.WebRTCRoomClient = function app(options){
 
     app.event = new Q.Media.WebRTC.EventSystem();
 
+
+    const transceiverTypes = {
+        REGULAR_VIDEO: 'regularVideo',
+        MIC_AUDIO: 'micAudio',
+        SCREEN_VIDEO: 'screenVideo',
+        SCREEN_AUDIO: 'screenAudio'
+    };
+
+    const transceiverPurposes = {
+        audio: [transceiverTypes.MIC_AUDIO, transceiverTypes.SCREEN_AUDIO],
+        video: [transceiverTypes.REGULAR_VIDEO, transceiverTypes.SCREEN_VIDEO]
+    };
+
     /**
      * Contains information about participant
      * @class Participant
@@ -225,6 +238,10 @@ Q.Media.WebRTCRoomClient = function app(options){
          * @type {Array}
          */
         this.tracks = [];
+
+        this.mediaTracksInfo = {
+            video: new Map()
+        };
         /**
          * Only for local user. Array contains audio track from mic for maintaining mic access to avoid autoplay issues.
          *
@@ -247,7 +264,7 @@ Q.Media.WebRTCRoomClient = function app(options){
          * @param {Object} [activeTracksOnly] return only active video tracks
          * @return {Array}
          */
-        this.videoTracks = function (activeTracksOnly) {
+        this.videoTracks = function (activeTracksOnly, screensharing) {
             if(activeTracksOnly) {
                 return this.tracks.filter(function (trackObj) {
                     //return trackObj.kind == 'video' && !(trackObj.mediaStreamTrack.muted == true || trackObj.mediaStreamTrack.enabled == false || trackObj.mediaStreamTrack.readyState == 'ended' || trackObj.stream.active == false);
@@ -256,6 +273,7 @@ Q.Media.WebRTCRoomClient = function app(options){
             }
 
             return this.tracks.filter(function (trackObj) {
+                if(screensharing === false || screensharing === true) return trackObj.kind == 'video' && trackObj.screensharing === screensharing;
                 return trackObj.kind == 'video';
             });
 
@@ -302,6 +320,10 @@ Q.Media.WebRTCRoomClient = function app(options){
                     return false;
                 }
 
+                if (options.screensharing !== undefined && trackObj.screensharing !== options.screensharing) {
+                    return false;
+                }
+
                 return true;
             });
         };
@@ -342,6 +364,12 @@ Q.Media.WebRTCRoomClient = function app(options){
          * @type {Array}
          */
         this.screens = [];
+        this.screensByPorpose = {};
+        this.getActiveScreens = function() {
+            return this.screens.filter(function(s){
+                return s.isActive;
+            })
+        }
         
         /**
          * Time when participant joined the room
@@ -389,7 +417,8 @@ Q.Media.WebRTCRoomClient = function app(options){
          */
         this.localMediaControlsState = {
             camera: false,
-            mic: false
+            mic: false,
+            screen: false
         };
         /**
          * Stores information about average user's audio level
@@ -565,6 +594,13 @@ Q.Media.WebRTCRoomClient = function app(options){
          * @type {String}
          */
         this.signalingRole = null;
+
+        this.transceivers = [];
+        this.cameraTransceiver = null;
+        this.micTransceiver = null;
+        this.screenTransceiver = null;
+        this.screenTransceivers = [];
+        this.transceiversMap = new Map();
         /**
          * Property is used only for remote participants and shows whether local participant muted audio of another
          * participant
@@ -639,15 +675,20 @@ Q.Media.WebRTCRoomClient = function app(options){
     RemoteParticipant.prototype = Object.create(Participant.prototype);
     app.RemoteParticipant = RemoteParticipant;
 
-    var Track = function () {
-        this.sid = null;
-        this.kind = null;
+    function Track(mediaStreamTrack, participant) {
+        var thisInstance = this;
+        this.sid = mediaStreamTrack.id;
+        this.kind = mediaStreamTrack.kind;
+        this.mediaStreamTrack = mediaStreamTrack;
+        this.isLocal = participant.isLocal;
+        this.participant = participant;
         this.type = null;
+        this._active = true;
         this.paused = true;
         this.parentScreen = null;
         this.trackEl = null;
-        this.mediaStreamTrack = null;
-        this.screensharing = null;
+        this.screensharing = false;
+        this.metadataLoaded = false;
         this.videoProcessors = {}; //if there is need to send filtered video for some participants, this property contains info about it
         this.remove = function () {
 
@@ -688,7 +729,40 @@ Q.Media.WebRTCRoomClient = function app(options){
                 });
             }
         }
+        this.isReceivingMedia = async function (checkDuration = 1000) {
+            if (!thisInstance.transceiverInfo) return Promise.resolve(false);
+            return await app.signalingDispatcher.isReceivingMedia(thisInstance.transceiverInfo, checkDuration);
+        }
+        Object.defineProperty(this, 'active', {
+            get: function () {
+                //log('Track: _active: START', this._active === false, this.metadataLoaded, this);
+                console.trace()
+                if (!this.mediaStreamTrack || this.mediaStreamTrack.readyState !== 'live') return false;
+                //log('Track: _active: 2');
+
+                //if track is loaded for the first time, return true as we don't have enogh data to check if track has real media data
+                //so the video appears faster
+                if (this._active === true) return true;
+                //log('Track: _active: 3');
+                //if (this.metadataLoaded === false) return false;
+                //log('Track: _active: 4');
+                return false;
+            },
+            set: function (value) {
+                //log('Track: _active: set', value, this._active, this);
+
+                if (this._active === value) return;
+                this._active = value;
+                this.events.dispatch('trackStateChanged', { track: this, value: value, participant: this.participant });
+                app.event.dispatch('trackStateChanged', { track: this, value: value, participant: this.participant });
+            }
+        });
+        this.events = new Q.Media.WebRTC.EventSystem();
+        this.on = function (event, callback) {
+            this.events.on(event, callback);
+        }
     }
+
     app.Track = Track;
 
     /*This function was a part of standalone app; currently is not used */
@@ -735,7 +809,8 @@ Q.Media.WebRTCRoomClient = function app(options){
          * @param {Object} [participant.url] instance of Participant
          */
         function attachTrack(track, participant) {
-            log('attachTrack START:' + track.kind, track);
+            log('attachTrack START:' + track.kind, track, participant, track.participant);
+            console.trace()
             if(track.stream) {
                 log('attachTrack: stream tracks', track.stream.getVideoTracks().length, track.stream.getAudioTracks().length);
             }
@@ -808,6 +883,21 @@ Q.Media.WebRTCRoomClient = function app(options){
                 }
                 track.play();
 
+                if (!participant.isLocal) {
+                    async function trackMediaData() {
+                        //log('isReceivingMedia START', track.transceiverInfo.type);
+                        let receivingMedia = await track.isReceivingMedia();
+                        //log('isReceivingMedia RESULT (' + track.transceiverInfo.type + ')', receivingMedia);
+                        //log('isReceivingMedia RESULT 2', track.metadataLoaded);
+                        //log('isReceivingMedia RESULT before', track.active);
+                        track.active = receivingMedia;
+                        //log('isReceivingMedia RESULT after', track.active);
+                        if (track.participant.online) setTimeout(trackMediaData, 5000)
+                         
+                    }
+                    requestAnimationFrame(trackMediaData);
+                }
+
                
                 /*track.trackEl.play().then((e) => {
                     log('attachTrack: video play func success')
@@ -828,12 +918,17 @@ Q.Media.WebRTCRoomClient = function app(options){
                 }
             }
 
-            track.participant = participant;
+            //track.participant = participant;
 
             var trackExist = participant.tracks.filter(function (t) {
                 return t == track;
             })[0];
-            if(trackExist == null) participant.tracks.push(track);
+            if(trackExist == null) {
+                participant.tracks.push(track);
+                if(track.kind == 'video') {
+                    //participant.mediaTracksInfo.video.push()
+                }
+            }
 
             if(participant.isLocal) {
                 if(track.kind == 'video') app.localMediaControls.updateCurrentVideoInputDevice();
@@ -890,7 +985,6 @@ Q.Media.WebRTCRoomClient = function app(options){
             participant.eventDispatcher.dispatch('trackAdded', track);
 
         }
-
 
         function RemoteFilter() {
             this.id = null;
@@ -1195,9 +1289,11 @@ Q.Media.WebRTCRoomClient = function app(options){
                 log('createTrackElement: video size', remoteStreamEl.videoWidth, remoteStreamEl.videoHeight);
 
                 remoteStreamEl.addEventListener('loadedmetadata', function (e) {
+                    log('createTrackElement: loadedmetadata: return check 1', track);
                     if(track.mediaStreamTrack.readyState == 'ended' || (e.target.videoWidth == 0 && e.target.videoHeight == 0)) return;
-                    log('createTrackElement: loadedmetadata: return check');
-
+                    log('createTrackElement: loadedmetadata: return check 2', track);
+                    track.metadataLoaded = true;
+                    track.active = true;
                     app.event.dispatch('videoTrackLoaded', {
                         screen: track.parentScreen,
                         track: track,
@@ -2036,12 +2132,9 @@ Q.Media.WebRTCRoomClient = function app(options){
 
                     if(!options.showScreenSharingInSeparateScreen) app.localMediaControls.disableVideo('camera');
 
-                    var trackToAttach = new Track();
+                    localParticipant.localMediaControlsState.screen = true;
+                    var trackToAttach = new Track(videoTrack, localParticipant);
                     trackToAttach.stream = stream;
-                    trackToAttach.sid = videoTrack.id;
-                    trackToAttach.mediaStreamTrack = videoTrack;
-                    trackToAttach.kind = videoTrack.kind;
-                    trackToAttach.isLocal = true;
                     trackToAttach.screensharing = true;
 
                     app.signalingDispatcher.sendDataTrackMessage("screensharingTrackIsBeingAdded", {kind: 'video', streamId:trackToAttach.stream.id, screensharing:true});
@@ -2056,50 +2149,43 @@ Q.Media.WebRTCRoomClient = function app(options){
                 }, function(error){
                     alert(error.message)
                     console.error(error.name + ': ' + error.message);
-                    app.signalingDispatcher.sendDataTrackMessage("remoteScreensharingFailed");
+                    onScreensharingStopOrFail(true);
 
                     if(failureCallback != null) failureCallback(error);
                 });
             } else if(!_isMobile) {
 
                 getUserScreen(params).then(function (stream) {
+                    localParticipant.localMediaControlsState.screen = true;
                     var videoTrack = stream.getVideoTracks()[0];
 
                     if(!options.showScreenSharingInSeparateScreen) app.localMediaControls.disableVideo('camera');
 
-                    var trackToAttach = new Track();
+                    var trackToAttach = new Track(videoTrack, localParticipant);
                     trackToAttach.stream = stream;
-                    trackToAttach.sid = videoTrack.id;
-                    trackToAttach.mediaStreamTrack = videoTrack;
-                    trackToAttach.kind = videoTrack.kind;
-                    trackToAttach.isLocal = true;
                     trackToAttach.screensharing = true;
 
                     app.signalingDispatcher.sendDataTrackMessage("screensharingTrackIsBeingAdded", {kind: 'video', streamId:trackToAttach.stream.id, screensharing:true});
 
                     app.mediaManager.attachTrack(trackToAttach, localParticipant);
 
-                    app.localMediaControls.enableVideo();
+                    //app.localMediaControls.enableVideo();
+                    app.localMediaControls.enableScreenTracks([trackToAttach]);
 
                     if(stream.getAudioTracks().length != 0) {
                         var audioTrack = stream.getAudioTracks()[0];
-                        var audioToAttach = new Track();
+                        var audioToAttach = new Track(audioTrack, localParticipant);
                         audioToAttach.stream = stream;
-                        audioToAttach.sid = audioTrack.id;
-                        audioToAttach.mediaStreamTrack = audioTrack;
-                        audioToAttach.kind = audioTrack.kind;
-                        audioToAttach.isLocal = true;
                         audioToAttach.screensharing = true;
         
                         app.mediaManager.attachTrack(audioToAttach, localParticipant);
     
-                        app.localMediaControls.enableAudio();
+                        app.localMediaControls.enableAudio([audioToAttach]);
     
                     }
                     if(successCallback != null) successCallback();
                     videoTrack.addEventListener('ended', function () {
-                        app.event.dispatch('screensharingStopped', {participant: localParticipant});
-                        app.signalingDispatcher.sendDataTrackMessage("remoteScreensharingStopped");
+                        onScreensharingStopOrFail();
                     })
                     
                     app.event.dispatch('screensharingStarted', {participant: localParticipant, track: trackToAttach});
@@ -2107,7 +2193,7 @@ Q.Media.WebRTCRoomClient = function app(options){
 
                 }).catch(function (error) {
                     console.warn(error)
-                    app.signalingDispatcher.sendDataTrackMessage("remoteScreensharingFailed");
+                    onScreensharingStopOrFail(true);
                     if(failureCallback) failureCallback();
                 });
             }
@@ -2134,15 +2220,14 @@ Q.Media.WebRTCRoomClient = function app(options){
                     return trackObj.kind == 'audio' && trackObj.screensharing == true && trackObj.mediaStreamTrack.readyState != 'ended';
                 });
                 
-                app.localMediaControls.removeTracksFromPeerConnections(screenAudioSharingTracks);
+                app.signalingDispatcher.removeTracksFromPeerConnections(screenAudioSharingTracks, 'audio');
 
 
                 if(screenSharingTracks.length != 0) {
                     socket.emit('Media/webrtc/cameraDisabled');
-                    app.event.dispatch('screensharingStopped', {participant: localParticipant});
-                    app.signalingDispatcher.sendDataTrackMessage("remoteScreensharingStopped");
+                    onScreensharingStopOrFail();
                 }
-            } if(!_isMobile) {
+            } else if(!_isMobile) {
                 var screenSharingTracks = localParticipant.tracks.filter(function (trackObj) {
                     return trackObj.kind == 'video' && trackObj.screensharing == true && trackObj.mediaStreamTrack.readyState != 'ended';
                 });
@@ -2156,15 +2241,26 @@ Q.Media.WebRTCRoomClient = function app(options){
                 for(let t in screenAudioSharingTracks) {
                     screenAudioSharingTracks[t].stop();
                 }
-                app.localMediaControls.removeTracksFromPeerConnections(screenAudioSharingTracks);
+                //app.localMediaControls.removeTracksFromPeerConnections(screenAudioSharingTracks);
+                app.signalingDispatcher.removeTracksFromPeerConnections(screenAudioSharingTracks, 'audio');
+                
                 if(screenSharingTracks.length != 0) {
                     socket.emit('Media/webrtc/cameraDisabled');
-                    app.event.dispatch('screensharingStopped', {participant: localParticipant});
-                    app.signalingDispatcher.sendDataTrackMessage("remoteScreensharingStopped");
+                    onScreensharingStopOrFail();
                 }
             }
+        }
 
-
+        function onScreensharingStopOrFail(failed) {
+            localParticipant.localMediaControlsState.screen = false
+            app.signalingDispatcher.sendOnlineStatus();
+            if(!failed) {
+                app.event.dispatch('screensharingStopped', { participant: localParticipant });
+                app.signalingDispatcher.sendDataTrackMessage("remoteScreensharingStopped");
+            } else {
+                app.signalingDispatcher.sendDataTrackMessage("remoteScreensharingFailed");
+            }
+            
         }
 
         function getUserScreen(params) {
@@ -2257,19 +2353,6 @@ Q.Media.WebRTCRoomClient = function app(options){
             app.event.dispatch('participantConnected', newParticipant);
         }
 
-        function dataTrackRecieved(track, participant) {
-            log('dataTrackRecieved', track, participant);
-            var trackToAttach = new Track();
-            trackToAttach.sid = track.sid;
-            trackToAttach.kind = track.kind;
-            trackToAttach.isLocal = participant.isLocal;
-            participant.dataTrack = track;
-
-            participant.dataTrack.on('message', function (data) {
-                processDataTrackMessage(data, participant);
-            });
-        }
-
         /**
          * Processes messege received via data channel. Is used for notifying users about: current actions (e.g starting
          * screen sharing), online status (for heartbeat feature); users local info (whether mic/camera is enabled).
@@ -2285,33 +2368,7 @@ Q.Media.WebRTCRoomClient = function app(options){
                 log('processDataTrackMessage', data.type)
                 app.event.dispatch(data.type, {content:data.content != null ? data.content : null, participant: participant});
             } else if(data.type == 'screensharingTrackIsBeingAdded') {
-                log('processDataTrackMessage', data.type)
-                var screenSharingTrackHandler = function(e) {
-                    log('screensharingTrackIsBeingAdded screenSharingTrackHandler', e.track, data)
-                    if(e.participant != participant) return;
-                    e.track.screensharing = true;
-
-                    if(options.onlyOneScreenSharingAllowed == true) {
-                        app.screenSharing.stopShareScreen();
-                    }
-
-                    //app.event.dispatch('remoteScreensharingStarted', {content: {streamId:data.content != null ? data.content.streamId : null}, track:e.track, participant: participant});
-
-                    app.event.off('trackSubscribed', screenSharingTrackHandler);
-                }
-
-                var screenSharingFailingHandler = function(e) {
-                    log('screensharingTrackIsBeingAdded screenSharingFailingHandler')
-                    if(e.participant != participant) return;
-                    app.event.off('trackSubscribed', screenSharingTrackHandler);
-                    app.event.off('remoteScreensharingFailed', screenSharingFailingHandler);
-
-                }
-
-                if(data.content.screensharing) {
-                    app.event.on('trackSubscribed', screenSharingTrackHandler);
-                    app.event.on('remoteScreensharingFailed', screenSharingFailingHandler);
-                }
+                
 
             } else if(data.type == 'liveStreamingStarted') {
                 participant.fbLiveStreamingActive = true;
@@ -2330,14 +2387,7 @@ Q.Media.WebRTCRoomClient = function app(options){
             } else if(data.type == 'online') {
                 //log('processDataTrackMessage online')
 
-                if(data.content.micIsEnabled != null) {
-                    participant.remoteMicIsEnabled = data.content.micIsEnabled;
-                    participant.localMediaControlsState.mic = data.content.micIsEnabled;
-                }
-                if(data.content.cameraIsEnabled != null) {
-                    participant.remoteCameraIsEnabled = data.content.cameraIsEnabled;
-                    participant.localMediaControlsState.camera = data.content.micIsEnabled;
-                }
+                updateOnlineStatus(participant, data.content);
                 if(participant.online == false)	{
                     participant.online = true;
                     if(performance.now() - participant.latestOnlineTime < 5000) {
@@ -2429,14 +2479,51 @@ Q.Media.WebRTCRoomClient = function app(options){
             }, 1000);
         }
 
+        function getOnlineStatus() {
+            return {
+                mic: app.localMediaControls.micIsEnabled(),
+                camera: app.localMediaControls.cameraIsEnabled(),
+                screen: app.localMediaControls.screensharingIsEnabled()
+            };
+        }
+
         function sendOnlineStatus() {
-            app.sendOnlineStatusInterval = setInterval(function () {
-                var info = {
-                    micIsEnabled: app.localMediaControls.micIsEnabled(),
-                    cameraIsEnabled: app.localMediaControls.cameraIsEnabled()
+            let state = getOnlineStatus();
+            console.log('sendOnlineStatus', state)
+            sendDataTrackMessage('online', state);
+        }
+
+        function updateOnlineStatus(participant, info) {
+            //console.log('updateOnlineStatus START', participant, info)
+            if (info.mic != null) {
+                participant.remoteMicIsEnabled = info.mic;
+                participant.localMediaControlsState.mic = info.mic;
+            }
+            if (info.camera != null) {
+                let changed = participant.localMediaControlsState.camera != info.camera;
+                participant.remoteCameraIsEnabled = info.camera;
+                participant.localMediaControlsState.camera = info.camera;
+                if(changed) {
+                    app.event.dispatch('remoteCameraDisabled', { participant: participant });
                 }
-                sendDataTrackMessage('online', info);
-            }, 1000);
+            }
+            if (info.screen != null) {
+                let changed = participant.localMediaControlsState.screen != info.screen;
+                participant.localMediaControlsState.screen = info.screen;
+               
+                if (changed) {
+                    app.event.dispatch('screensharingStopped', { participant: participant });
+                    if (info.screen) {
+                        if (options.onlyOneScreenSharingAllowed == true) {
+                            app.screenSharing.stopShareScreen();
+                        }
+                    }
+                }
+            }
+        }
+
+        function initPeriodicOnlineStatusSync() {
+            app.sendOnlineStatusInterval = setInterval(sendOnlineStatus, 1000);
         }
 
         function sendDataTrackMessage(type, content) {
@@ -2577,14 +2664,28 @@ Q.Media.WebRTCRoomClient = function app(options){
         }
 
         function rawTrackSubscribed(event, existingParticipant){
-            log('rawTrackSubscribed ' + event.track.kind, event.track, existingParticipant);
+            log('rawTrackSubscribed ' + event.track.kind, event);
 
-            var track = event.track;
-            var trackToAttach = new Track();
-            trackToAttach.sid = track.id;
-            trackToAttach.kind = track.kind;
-            trackToAttach.mediaStreamTrack = track;
-            if(event.streams.length != 0) trackToAttach.stream = event.streams[0];
+            var mediaStreamTrack = event.track;
+            var trackToAttach = new Track(mediaStreamTrack, existingParticipant);
+            if(event.streams && event.streams.length != 0) trackToAttach.stream = event.streams[0];
+
+            let transceiverInfo;
+            for(let i in existingParticipant.transceivers) {
+                log('rawTrackSubscribed tr', event.transceiver.mid, existingParticipant.transceivers[i].mid);
+
+                if(event.transceiver.mid == existingParticipant.transceivers[i].mid) {
+                    trackToAttach.transceiverInfo = existingParticipant.transceivers[i];
+                    break;
+                }
+            }
+
+            if(trackToAttach.transceiverInfo.type == transceiverTypes.SCREEN_VIDEO) {
+                trackToAttach.screensharing = true;
+                /* if (options.onlyOneScreenSharingAllowed == true) {
+                    app.screenSharing.stopShareScreen();
+                } */
+            }
 
             app.event.dispatch('trackSubscribed', {track:trackToAttach, participant:existingParticipant});
 
@@ -2600,10 +2701,7 @@ Q.Media.WebRTCRoomClient = function app(options){
 
             for (let t in tracks){
                 var track = tracks[t];
-                var trackToAttach = new Track();
-                trackToAttach.sid = track.sid;
-                trackToAttach.kind = track.kind;
-                trackToAttach.mediaStreamTrack = track;
+                var trackToAttach = new Track(track, existingParticipant);
                 trackToAttach.stream = stream;
 
                 app.mediaManager.attachTrack(trackToAttach, existingParticipant);
@@ -3048,8 +3146,12 @@ Q.Media.WebRTCRoomClient = function app(options){
                 if(!participant.localInfo.usesUnifiedPlan) config.sdpSemantics = "plan-b";
                 log('createPeerConnection: usesUnifiedPlan = '+ participant.localInfo.usesUnifiedPlan);
 
-                var newPeerConnection = new RTCPeerConnection(config);
-
+                var newPeerConnection = participant.RTCPeerConnection = new RTCPeerConnection(config);
+                participant.cameraTransceiver = createNewTransceiver(participant, 'video', transceiverTypes.REGULAR_VIDEO);
+                participant.micTransceiver = createNewTransceiver(participant, 'audio', transceiverTypes.MIC_AUDIO);
+                participant.screenTransceiver = createNewTransceiver(participant, 'video', transceiverTypes.SCREEN_VIDEO);
+                participant.screenAudioTransceiver = createNewTransceiver(participant, 'audio', transceiverTypes.SCREEN_AUDIO);
+                
                 function createOffer(hasPriority, resetConnection){
                     log('createOffer', resetConnection, participant.username, participant.identity, participant.sid)
 
@@ -3091,8 +3193,6 @@ Q.Media.WebRTCRoomClient = function app(options){
                                 return;
                             }
 
-
-
                             var localDescription;
                             if(typeof cordova != 'undefined' && _isiOS) {
                                 localDescription = new RTCSessionDescription(offer);
@@ -3113,7 +3213,9 @@ Q.Media.WebRTCRoomClient = function app(options){
                             return newPeerConnection.setLocalDescription(localDescription).then(function () {
                                 log('createOffer: offer created: sending', participant.hasNewOffersInQueue, participant.currentOfferId, participant.RTCPeerConnection.signalingState);
                                 log('createOffer: offer created: sending localParticipant.oldSids', localParticipant.oldSids);
+                                
                                 participant.signalingState.setStage('offerSent');
+
                                 sendMessage({
                                     name: localParticipant.identity,
                                     targetSid: participant.sid,
@@ -3121,8 +3223,28 @@ Q.Media.WebRTCRoomClient = function app(options){
                                     type: "offer",
                                     resetConnection: resetConnection == true ? true : false,
                                     sdp: newPeerConnection.localDescription.sdp,
-                                    connection: participant.connection != null ? participant.connection : null
+                                    connection: participant.connection != null ? participant.connection : null,
+                                    onlineStatus: getOnlineStatus(),
+                                    transceivers: participant.transceivers.map(function (t) {
+                                        if(t.mid == null) { //transceiver.mid is assigned only after setLocalDescription is called
+                                            t.mid = t.instance.mid;
+                                        }
+                                        if(!participant.transceiversMap.has(t.instance.mid)) {
+                                            participant.transceiversMap.set(t.instance.mid, t);
+                                        }
+                                        return {
+                                            type: t.type,
+                                            mid: t.instance.mid
+                                        }
+                                    })
                                 });
+
+                                for (let i in participant.transceivers) {
+                                    rawTrackSubscribed({
+                                        track: participant.transceivers[i].instance.receiver.track,
+                                        transceiver: participant.transceivers[i].instance
+                                    }, participant);
+                                }
                             });
                         })
                         .catch(function(error) {
@@ -3197,39 +3319,8 @@ Q.Media.WebRTCRoomClient = function app(options){
 
                 function publishMedia() {
                     log('createPeerConnection: publishMedia')
-
-                    var localTracks = localParticipant.tracks;
-
-                    //we can eliminate checking whether .cameraIsEnabled() as all video tracks are stopped when user switches camera or screensharing off.
-                    if('ontrack' in newPeerConnection){
-                        for (let t in localTracks) {
-                            log('createPeerConnection: add track ' + localTracks[t].kind)
-
-                            if (localTracks[t].kind == 'video') newPeerConnection.addTrack(localTracks[t].mediaStreamTrack, localTracks[t].stream);
-                        }
-
-                    } else {
-                        log('createPeerConnection: add videoStream - ' + (localParticipant.videoStream != null))
-                        if(localParticipant.videoStream != null) newPeerConnection.addStream(localParticipant.videoStream);
-                    }
-
-                    //we must check whether .micIsEnabled() we don't do mediaStreamTrack.stop() for iOS as stop() cancels access to mic, and both stop() and enabled = false affect audio visualization.
-                    //So we need to check if micIsEnabled() to avoid cases when we add audio tracks while user's mic is turned off.
-                    if(app.localMediaControls.micIsEnabled()){
-
-                        if('ontrack' in newPeerConnection){
-                            for (let t in localTracks) {
-                                log('createPeerConnection: add track ' + localTracks[t].kind)
-
-                                if(localTracks[t].kind == 'audio') newPeerConnection.addTrack(localTracks[t].mediaStreamTrack, localTracks[t].stream);
-                            }
-
-                        } else {
-                            log('createPeerConnection: add videoStream - ' + (localParticipant.videoStream != null))
-
-                            if(localParticipant.audioStream != null) newPeerConnection.addStream(localParticipant.audioStream);
-                        }
-                    }
+                    publishLocalAudio(participant);
+                    publishLocalVideo(participant);
                 }
 
                 newPeerConnection.addEventListener("icecandidateerror", (event) => {
@@ -3402,7 +3493,7 @@ Q.Media.WebRTCRoomClient = function app(options){
                         log('socketParticipantConnected: signalingRole: impolite');
                     }
 
-                    senderParticipant.RTCPeerConnection = createPeerConnection(senderParticipant, true);
+                    createPeerConnection(senderParticipant, true);
                 }
 
                 if(participantData.oldSids && participantData.oldSids.length != 0) {
@@ -3552,6 +3643,248 @@ Q.Media.WebRTCRoomClient = function app(options){
             return sdp;
         }
 
+        function isSenderActive(transceiver) {
+            const track = transceiver.sender.track;
+            log('isSenderActive: transceiver', transceiver.mid, transceiver.type)
+            log('isSenderActive: track', track)
+            if(track) log('isSenderActive track info', track.muted, track.enabled, track.readyState)
+            log('isSenderActive track info', !transceiver.stopped, transceiver.currentDirection)
+
+            return !transceiver.stopped && (transceiver.currentDirection === "sendrecv" || transceiver.currentDirection === "sendonly") && track != null && track.readyState === "live";
+        }
+
+        function publishLocalAudio(participant, options = {}) {
+            var localTracks = options.tracks;
+            if(!localTracks) {
+                localTracks = localParticipant.tracks;
+            }
+            var RTCPeerConnection = participant.RTCPeerConnection;
+            log('publishLocalAudio:  micIsEnabled = ' + (app.localMediaControls.micIsEnabled()));
+
+            if (app.localMediaControls.micIsEnabled()) {
+                if ('ontrack' in RTCPeerConnection) {
+                    /* for (let i = localParticipant.tracks.length - 1; i >= 0; i--) {
+                        if (localParticipant.tracks[i].kind == 'audio' && participant.micTransceiver.sender.track && localParticipant.tracks[i].mediaStreamTrack.id == participant.micTransceiver.sender.track.id) {
+                            console.warn('Trying to add existing audio track to PC');
+                            return;
+                        }
+                    } */
+                    for (let t in localTracks) {
+                        if (localTracks[t].kind !== 'audio') continue;
+                        log('publishLocalAudio: add audioTrack');
+                        let cancel = false;
+                        for (let s = participant.transceivers.length - 1; s >= 0; s--) {
+                            let transceiverInfo = participant.transceivers[s];
+                            if (transceiverInfo.instance.sender.track && localTracks[t].mediaStreamTrack.id == transceiverInfo.instance.sender.track.id) {
+                                cancel = true;
+                                console.warn('Trying to add existing audio track to PC');
+                                break;
+                            }
+                        }
+                        if (cancel) continue;
+                        let purpose = options.purpose;
+                        if(!purpose) {
+                            purpose = localTracks[t].screensharing ? transceiverTypes.SCREEN_AUDIO : transceiverTypes.MIC_AUDIO;
+                        }
+                        let availableTransceiver = getAvailableTransceiver(participant, purpose);
+                        if (!availableTransceiver) {
+                            availableTransceiver = createNewTransceiver(participant, 'audio', purpose);
+                        }
+                        availableTransceiver.direction = 'sendrecv';
+                        if (_isiOS && typeof cordova == 'undefined') localTracks[t].mediaStreamTrack.enabled = true;
+                        availableTransceiver.sender.replaceTrack(localTracks[t].mediaStreamTrack);
+                        //there should be only one audio track
+                        break;
+
+                    }
+                } else {
+                    if (localParticipant.audioStream != null) {
+                        log('publishLocalAudio: add audioStream');
+                        RTCPeerConnection.addStream(localParticipant.audioStream);
+                    } else {
+                        log('publishLocalAudio: enable tracks of stream')
+
+                        var RTCLocalStreams = participant.RTCPeerConnection.getLocalStreams();
+                        for (let s in RTCLocalStreams) {
+                            var audioTracks = RTCLocalStreams[s].getAudioTracks();
+                            for (let v in audioTracks) {
+                                audioTracks[v].enabled = true;
+                            }
+
+                        }
+                    }
+                }
+
+            }
+        }
+
+        function getAvailableTransceiver(participant, purpose) {
+            log('getAvailableTransceiver: START', participant.sid, purpose);
+            for (let s = participant.transceivers.length - 1; s >= 0; s--) {
+                let transceiverInfo = participant.transceivers[s];
+                console.log('getAvailableTransceiver 0', transceiverInfo, transceiverInfo.type == purpose, transceiverInfo.type, purpose)
+                if(transceiverInfo.instance.sender.track) console.log('getAvailableTransceiver 1', transceiverInfo.instance, transceiverInfo.instance.sender.track.muted, transceiverInfo.instance.sender.track.enabled, transceiverInfo.instance.sender.track.readyState)
+                let transceiverIsAvailabel = isSenderActive(transceiverInfo.instance);
+                if (transceiverInfo.type == purpose && transceiverIsAvailabel == false) {
+                    return transceiverInfo.instance;
+                }
+            }
+            return null;
+        }
+
+        function createNewTransceiver(participant, kind, purpose) {
+            let transceiver = participant.RTCPeerConnection.addTransceiver(kind, { direction: 'sendrecv' });
+            participant.transceivers.push({
+                type: purpose,
+                instance: transceiver,
+                mid: null //will be assigned after setLocalDescription
+            })
+
+            return transceiver;
+        }
+
+        function publishLocalVideo(participant, options = {}) {
+            let purpose = options.purpose;
+            var localTracks = options.tracks;
+            if(!localTracks) {
+                localTracks = localParticipant.tracks;
+            }
+            var RTCPeerConnection = participant.RTCPeerConnection;
+            log('offerReceived: publishLocalVideo: cameraIsEnabled = ' + (app.localMediaControls.cameraIsEnabled()));
+
+            //if(app.localMediaControls.cameraIsEnabled()){
+            if ('ontrack' in RTCPeerConnection) {
+                for (let t in localTracks) {
+                    if (localTracks[t].kind !== 'video') continue;
+                    let trackToAdd = participant.filtersToApply.length != 0 ? localTracks[t].videoProcessors[participant.sid].processedTrack : localTracks[t]
+                    var cancel = false;
+                    for (let s = participant.transceivers.length - 1; s >= 0; s--) {
+                        let transceiverInfo = participant.transceivers[s];
+                        if (transceiverPurposes.video.includes(transceiverInfo.type) && transceiverInfo.instance.sender.track && trackToAdd.mediaStreamTrack.id == transceiverInfo.instance.sender.track.id) {
+                            cancel = true;
+                            console.warn('Trying to add existing video track to PC');
+                            break;
+                        }
+                    }
+                    if (cancel) continue;
+
+                    log('offerReceived: publishLocalAudio: add videoTrack');
+                    if (!purpose) {
+                        purpose = localTracks[t].screensharing ? transceiverTypes.SCREEN_VIDEO : transceiverTypes.REGULAR_VIDEO;
+                    }
+                    if (trackToAdd.mediaStreamTrack.readyState == 'ended' || !trackToAdd.stream.active) continue;
+
+                    let availableTransceiver = getAvailableTransceiver(participant, purpose);
+                    if (!availableTransceiver) {
+                        log('publishLocalVideo: create new transceiver: ' + purpose);
+                        availableTransceiver = createNewTransceiver(participant, 'video', purpose);
+                    }
+                    availableTransceiver.direction = 'sendrecv';
+                    availableTransceiver.sender.replaceTrack(trackToAdd.mediaStreamTrack);
+
+                }
+
+            } else {
+                if (localParticipant.videoStream != null) {
+                    log('offerReceived: publishLocalAudio: add videoStream');
+                    RTCPeerConnection.addStream(localParticipant.videoStream);
+                }
+            }
+            //}
+        }
+
+        function addTracksToPeerConnections(tracksToAdd, options = {}) {
+            let funcToCall = options.type == 'audio' ? publishLocalAudio : publishLocalVideo;
+
+            for (let p in roomParticipants) {
+                if (roomParticipants[p].RTCPeerConnection && 'ontrack' in roomParticipants[p].RTCPeerConnection) {
+                    if (!roomParticipants[p].isLocal && roomParticipants[p].RTCPeerConnection != null && roomParticipants[p].RTCPeerConnection.connectionState != 'closed') {
+                        funcToCall(roomParticipants[p], { tracks: tracksToAdd, porpose: options.purpose });
+                    }
+                }
+            }
+        }
+
+        function unpublishLocalVideo(participant, options = {}) {
+            log('unpublishLocalVideo START', participant, options)
+            let localTracks = options.tracks ? options.tracks : localParticipant.videoTracks();
+            let nativeTracks = localTracks.map(function (t) {
+                if(t.videoProcessors[participant.sid] && t.videoProcessors[participant.sid].processedTrack) return t.videoProcessors[participant.sid].processedTrack.mediaStreamTrack;
+                return t.mediaStreamTrack;
+            });
+
+            if (nativeTracks.length == 0) return;
+            if ('ontrack' in participant.RTCPeerConnection) {
+                for (let s = participant.transceivers.length - 1; s >= 0; s--) {
+                    let transceiverInfo = participant.transceivers[s];
+                    if (transceiverInfo.instance.sender.track && nativeTracks.indexOf(transceiverInfo.instance.sender.track) !== -1) {
+                        log('unpublishLocalVideo replaceTrack null')
+                        transceiverInfo.instance.sender.replaceTrack(null);
+                    }
+                }
+            } else {
+                //for older browsers or cordova
+                var activeLocalStreams = participant.RTCPeerConnection.getLocalStreams();
+                if (options.tracks != null) {
+                    activeLocalStreams = activeLocalStreams.filter(function (streamObj) {
+                        let videoTracks = streamObj.getVideoTracks();
+                        for (let t in videoTracks) {
+                            if (options.tracks.map(function (e) { return e.mediaStreamTrack; }).indexOf(videoTracks[t]) != -1) return true;
+                        }
+                        return false;
+                    });
+                }
+                for (let s in activeLocalStreams) {
+                    log('disableVideoTracks: remove stream from PC')
+
+                    let videoTracks = activeLocalStreams[s].getVideoTracks();
+                    for (let v in videoTracks) {
+                        videoTracks[v].stop();
+                    }
+
+                    participant.RTCPeerConnection.removeStream(activeLocalStreams[s]);
+                }
+            }
+        }
+        function unpublishLocalAudio(participant, options = {}) {
+            if ('ontrack' in participant.RTCPeerConnection) {
+                let localTracks = options.tracks ? options.tracks : localParticipant.audioTracks();
+                let nativeTracks = localTracks.map(function (t) {
+                    return t.mediaStreamTrack;
+                });
+                if(nativeTracks.length == 0) return;
+
+                for (let s = participant.transceivers.length - 1; s >= 0; s--) {
+                    let transceiverInfo = participant.transceivers[s];
+                    if (transceiverInfo.instance.sender.track && nativeTracks != null && nativeTracks.indexOf(transceiverInfo.instance.sender.track) !== -1) {
+                        participant.transceiverInfo.instance.sender.replaceTrack(null);
+                    }
+                }
+            }
+        }
+
+        function removeAudioFromPeerConnections(tracksToRemove) {
+            removeTracksFromPeerConnections(tracksToRemove, 'audio');
+        }
+
+        function removeVideoFromPeerConnections(tracksToRemove) {
+            removeTracksFromPeerConnections(tracksToRemove, 'video');
+        }
+
+        function removeTracksFromPeerConnections(tracksToRemove, type) {
+            let funcToCall = type == 'audio' ? unpublishLocalAudio : unpublishLocalVideo;
+
+            for (let p in roomParticipants) {
+                log('removeAudioFromPeerConnections roomParticipants for');
+
+                if (roomParticipants[p].RTCPeerConnection && 'ontrack' in roomParticipants[p].RTCPeerConnection) {
+                    if (!roomParticipants[p].isLocal && roomParticipants[p].RTCPeerConnection != null && roomParticipants[p].RTCPeerConnection.connectionState != 'closed') {
+                        funcToCall(roomParticipants[p], { tracks: tracksToRemove });
+                    }
+                }
+            }
+        }
+
         function offerReceived() {
 
             function createPeerConnection(senderParticipant) {
@@ -3559,7 +3892,7 @@ Q.Media.WebRTCRoomClient = function app(options){
                 if(!senderParticipant.localInfo.usesUnifiedPlan) config.sdpSemantics = "plan-b";
                 log('config.sdpSemantics', config.sdpSemantics)
 
-                var newPeerConnection = new RTCPeerConnection(config);
+                var newPeerConnection = senderParticipant.RTCPeerConnection = new RTCPeerConnection(config);
 
                 function createOffer(hasPriority){
                     //if (newPeerConnection._negotiating == true) return;
@@ -3603,6 +3936,7 @@ Q.Media.WebRTCRoomClient = function app(options){
                                     targetSid: senderParticipant.sid,
                                     oldSids:localParticipant.oldSids, 
                                     type: "offer",
+                                    onlineStatus: getOnlineStatus(),
                                     sdp: senderParticipant.RTCPeerConnection.localDescription.sdp,
                                     connection: senderParticipant.connection != null ? senderParticipant.connection : null
                                 });
@@ -3755,61 +4089,6 @@ Q.Media.WebRTCRoomClient = function app(options){
 
             }
 
-            function publishLocalAudio(RTCPeerConnection){
-                var localTracks = localParticipant.tracks;
-                log('offerReceived: publishLocalAudio:  micIsEnabled = ' + (app.localMediaControls.micIsEnabled()));
-
-                if(app.localMediaControls.micIsEnabled()){
-                    var audioSenders = RTCPeerConnection.getSenders().filter(function (sender) {
-                        return sender.track && sender.track.kind == 'audio';
-                    });
-
-                    var cancel = false;
-                    for(let s = audioSenders.length - 1; s >= 0 ; s--){
-
-                        for(let i = localParticipant.tracks.length - 1; i >= 0 ; i--){
-                            if(localParticipant.tracks[i].mediaStreamTrack.id == audioSenders[s].track.id) {
-                                cancel = true;
-                            }
-                        }
-                    }
-                    if(cancel) return;
-
-                    if ('ontrack' in RTCPeerConnection) {
-                        for (let t in localTracks) {
-                            log('offerReceived: publishLocalAudio: add audioTrack');
-                            if(localTracks[t].kind == 'audio') RTCPeerConnection.addTrack(localTracks[t].mediaStreamTrack, localTracks[t].stream);
-                        }
-                    } else {
-                        if (localParticipant.audioStream != null) {
-                            log('offerReceived: publishLocalAudio: add audioStream');
-                            RTCPeerConnection.addStream(localParticipant.audioStream);
-                        }
-                    }
-
-                }
-            }
-
-            function publishLocalVideo(RTCPeerConnection) {
-                var localTracks = localParticipant.tracks;
-                log('offerReceived: publishLocalVideo: cameraIsEnabled = ' + (app.localMediaControls.cameraIsEnabled()));
-
-                //if(app.localMediaControls.cameraIsEnabled()){
-                if ('ontrack' in RTCPeerConnection) {
-                    for (let t in localTracks) {
-                        log('offerReceived: publishLocalAudio: add videoTrack');
-                        if (localTracks[t].kind == 'video') RTCPeerConnection.addTrack(localTracks[t].mediaStreamTrack, localTracks[t].stream);
-                    }
-
-                } else {
-                    if (localParticipant.videoStream != null) {
-                        log('offerReceived: publishLocalAudio: add videoStream');
-                        RTCPeerConnection.addStream(localParticipant.videoStream);
-                    }
-                }
-                //}
-            }
-
             function creteEmptyVideoTrack(width, height) {
                 if(typeof width == 'undefined') width = 640;
                 if(typeof height == 'undefined') height = 480;
@@ -3907,6 +4186,9 @@ Q.Media.WebRTCRoomClient = function app(options){
                 senderParticipant.waitingForReverseOffer = false;
                 senderParticipant.waitingForOffer = false;
                 senderParticipant.signalingState.setStage('offerReceived');
+                if(message.onlineStatus) {
+                    updateOnlineStatus(senderParticipant, message.onlineStatus);
+                }
                 //senderParticipant.currentOfferId = senderParticipant.hasNewOffersInQueue !== false ? senderParticipant.hasNewOffersInQueue + 1 : 0;
 
                 var description;
@@ -3937,14 +4219,55 @@ Q.Media.WebRTCRoomClient = function app(options){
                     }
 
                     senderParticipant.connection = message.connection != null ? message.connection : null;
-                    senderParticipant.RTCPeerConnection = createPeerConnection(senderParticipant);
+                    createPeerConnection(senderParticipant);
+
+                    if(message.transceivers) {
+                        for(let i in message.transceivers) {
+                            let exist = false;
+                            for(let t in senderParticipant.transceivers) {
+                                if(senderParticipant.transceivers[t].mid == message.transceivers[i]) {
+                                    exist = true;
+                                    break;
+                                }
+                            }
+                            if(exist) {
+                                continue;
+                            }
+
+                            senderParticipant.transceivers.push(message.transceivers[i]);
+                            senderParticipant.transceiversMap.set(message.transceivers[i].mid, message.transceivers[i]);
+                        }
+                    }
+
                 }
 
                 senderParticipant.RTCPeerConnection.setRemoteDescription(description).then(function () {
+                    let transceivers = senderParticipant.RTCPeerConnection.getTransceivers();
+
+                    for(let t in senderParticipant.transceivers) {
+                        if(senderParticipant.transceivers[t].instance) continue;
+                        const transceiverInstance = transceivers.find(r => r.mid === senderParticipant.transceivers[t].mid);
+                        if(transceiverInstance) {
+                            senderParticipant.transceivers[t].instance = transceiverInstance;
+
+                            if(senderParticipant.transceivers[t].type == transceiverTypes.REGULAR_VIDEO) {
+                                senderParticipant.cameraTransceiver = transceiverInstance;
+                            } else if(senderParticipant.transceivers[t].type == transceiverTypes.MIC_AUDIO) {
+                                senderParticipant.micTransceiver = transceiverInstance;
+                            } else if(senderParticipant.transceivers[t].type == transceiverTypes.SCREEN_VIDEO) {
+                                senderParticipant.screenTransceiver = transceiverInstance;
+                                senderParticipant.screenTransceivers.push(transceiverInstance);
+                            } else if(senderParticipant.transceivers[t].type == transceiverTypes.SCREEN_AUDIO) {
+                                senderParticipant.screenAudioTransceiver = transceiverInstance;
+                                senderParticipant.screenTransceivers.push(transceiverInstance);
+                            }
+                        }
+                    }
+
                     senderParticipant.signalingState.setStage('offerApplied');
                     if(pcNotEstablished || senderParticipant.RTCPeerConnection.connectionState =='closed' ||  message.resetConnection == true) {
-                        publishLocalVideo(senderParticipant.RTCPeerConnection);
-                        publishLocalAudio(senderParticipant.RTCPeerConnection);
+                        publishLocalVideo(senderParticipant);
+                        publishLocalAudio(senderParticipant);
                     }
                     senderParticipant.RTCPeerConnection.createAnswer()
                         .then(function(answer) {
@@ -3966,6 +4289,7 @@ Q.Media.WebRTCRoomClient = function app(options){
                                     name: localParticipant.identity,
                                     targetSid: message.fromSid,
                                     type: "answer",
+                                    onlineStatus: getOnlineStatus(),
                                     sdp: senderParticipant.RTCPeerConnection.localDescription,
                                     connection: message.connection != null ? message.connection : null
                                 });
@@ -3992,6 +4316,10 @@ Q.Media.WebRTCRoomClient = function app(options){
 
             senderParticipant.identity = message.name;
             senderParticipant.signalingState.setStage('answerReceived');
+
+            if (message.onlineStatus) {
+                updateOnlineStatus(senderParticipant, message.onlineStatus);
+            }
 
             log('answerReceived from participant', senderParticipant.username, senderParticipant.identity, senderParticipant.sid);
 
@@ -4120,7 +4448,7 @@ Q.Media.WebRTCRoomClient = function app(options){
 
             log('socketRoomJoined: app', app);
             app.signalingDispatcher.socketEventManager();
-            sendOnlineStatus();
+            initPeriodicOnlineStatusSync();
             checkOnlineStatus();
             log('joined', {username:localParticipant.identity, sid:socket.id, room:options.roomName})
 
@@ -4157,13 +4485,10 @@ Q.Media.WebRTCRoomClient = function app(options){
                                 options.notForUsingTracks.push(localTracks[i]);
                                 continue;
                             }
-                            var trackToAttach = new Track();
-                            trackToAttach.sid = localTracks[i].id;
-                            trackToAttach.kind = localTracks[i].kind
+                            var trackToAttach = new Track(localTracks[i], localParticipant);
                             trackToAttach.isLocal = true;
                             trackToAttach.stream = streams[s];
                             trackToAttach.screensharing = (localTracks[i].contentHint == 'detail' || localTracks[i][Symbol.for('webrtcTrackType')] == 'screen') ? true : false;
-                            trackToAttach.mediaStreamTrack = localTracks[i];
     
                             if(localTracks[i].kind == 'audio') {
                                 audioTracks.push(trackToAttach);
@@ -4217,13 +4542,9 @@ Q.Media.WebRTCRoomClient = function app(options){
                                 //localParticipant.notForUsingTracks.push(localTracks[i]);
                                 continue;
                             }
-                            var trackToAttach = new Track();
-                            trackToAttach.sid = localTracks[i].id;
-                            trackToAttach.kind = localTracks[i].kind
-                            trackToAttach.isLocal = true;
+                            var trackToAttach = new Track(localTracks[i], localParticipant);
                             trackToAttach.stream = streams[s];
                             trackToAttach.screensharing = (localTracks[i].contentHint == 'detail' || localTracks[i][Symbol.for('webrtcTrackType')] == 'screen') ? true : false;
-                            trackToAttach.mediaStreamTrack = localTracks[i];
     
                             app.mediaManager.attachTrack(trackToAttach, localParticipant);
     
@@ -4250,18 +4571,46 @@ Q.Media.WebRTCRoomClient = function app(options){
             
         }
 
+        async function isReceivingMedia(transceiver, windowMs = 1000) {
+            const before = [...(await transceiver.instance.receiver.getStats()).values()]
+                .find(r => r.type === 'inbound-rtp');
+            if (!before) return false;
+
+            await new Promise(resolve => setTimeout(resolve, windowMs));
+
+            const after = [...(await transceiver.instance.receiver.getStats()).values()]
+                .find(r => r.type === 'inbound-rtp');
+            if (!after) return false;
+
+            //log('isReceivingMedia (' + transceiver.type + ') packets', after.packetsReceived, before.packetsReceived)
+            //log('isReceivingMedia (' + transceiver.type + ') bytes', after.bytesReceived, before.bytesReceived)
+            //log('isReceivingMedia (' + transceiver.type + ') header bytes', after.headerBytesReceived, before.headerBytesReceived)
+            return after.bytesReceived > before.bytesReceived;
+        }
+
         return {
             processDataTrackMessage: processDataTrackMessage,
             sendDataTrackMessage: sendDataTrackMessage,
             socketRoomJoined: socketRoomJoined,
             socketEventManager: socketEventManager,
+            sendOnlineStatus: sendOnlineStatus,
+            initPeriodicOnlineStatusSync: initPeriodicOnlineStatusSync,
             offerReceived: offerReceived,
             answerReceived: answerReceived,
             iceConfigurationReceived: iceConfigurationReceived,
             socketParticipantConnected: socketParticipantConnected,
-            participantConnected: participantConnected, //for testing purposes
-            participantDisconnected: participantDisconnected, //for testing purposes
-            rawTrackSubscribed: rawTrackSubscribed, //for testing purposes
+            participantConnected: participantConnected,
+            participantDisconnected: participantDisconnected,
+            rawTrackSubscribed: rawTrackSubscribed, 
+            publishLocalVideo: publishLocalVideo,
+            publishLocalAudio: publishLocalAudio,
+            unpublishLocalVideo: unpublishLocalVideo,
+            unpublishLocalAudio: unpublishLocalAudio,
+            removeAudioFromPeerConnections: removeAudioFromPeerConnections,
+            removeVideoFromPeerConnections: removeVideoFromPeerConnections,
+            removeTracksFromPeerConnections: removeTracksFromPeerConnections,
+            addTracksToPeerConnections: addTracksToPeerConnections,
+            isReceivingMedia: isReceivingMedia
         }
     }())
 
@@ -4648,14 +4997,10 @@ Q.Media.WebRTCRoomClient = function app(options){
                 constraints = true;
             }
 
-            //TODO: make offers queue as this code makes offer twice - after disableVideo and after enableVideo
             var toggleCamera = function(videoStream) {
+                localParticipant.localMediaControlsState.camera = true;
                 var videoTrack = videoStream.getVideoTracks()[0];
-                var trackToAttach = new Track();
-                trackToAttach.sid = videoTrack.id;
-                trackToAttach.mediaStreamTrack = videoTrack;
-                trackToAttach.kind = videoTrack.kind;
-                trackToAttach.isLocal = true;
+                var trackToAttach = new Track(videoTrack, localParticipant);
                 trackToAttach.stream = videoStream;
 
                 var currentVideoTracks;
@@ -4670,21 +5015,19 @@ Q.Media.WebRTCRoomClient = function app(options){
                 }
                 log('toggleCameras: currentVideoTracks ' + currentVideoTracks.length);
                 log('toggleCameras: cameraIsEnabled ' + app.localMediaControls.cameraIsEnabled());
+                log('toggleCameras: replace track');
+                //if(!(typeof cordova != 'undefined' && _isiOS && options.useCordovaPlugins)) app.localMediaControls.replaceTrack(videoTrack);
+                app.mediaManager.attachTrack(trackToAttach, localParticipant);
+                app.localMediaControls.enableVideo([trackToAttach]);
 
-                if(app.localMediaControls.cameraIsEnabled() && currentVideoTracks.length != 0) {
-                    log('toggleCameras: replace track');
-                    if(!(typeof cordova != 'undefined' && _isiOS && options.useCordovaPlugins)) app.localMediaControls.replaceTrack(videoTrack);
-                    app.mediaManager.attachTrack(trackToAttach, localParticipant);
-
-                    if(callback) callback();
-                } else {
-                    log('toggleCameras: add track');
-
-                    app.mediaManager.attachTrack(trackToAttach, localParticipant);
-                    app.localMediaControls.enableVideo();
-                    app.event.dispatch('cameraToggled');
-                    if (callback) callback();
+                //remove old camera track (it should be only one old track with regular video)
+                let regularVideoTracks = localParticipant.videoTracks(null, false);
+                for (let i = regularVideoTracks.length - 1; i >= 0; i--) {
+                    if (trackToAttach != regularVideoTracks[i]) regularVideoTracks[i].remove()
                 }
+
+                app.event.dispatch('cameraToggled');
+                if (callback) callback();
 
                 if(camera != null && camera.deviceId != null && camera.deviceId != '') {
                     let currentCamera = videoInputDevices.filter(function (d) {
@@ -4828,49 +5171,24 @@ Q.Media.WebRTCRoomClient = function app(options){
 
             var toggleAudioInputs = function(audioStream) {
                 var audioTrack = audioStream.getAudioTracks()[0];
+                
+                localParticipant.localMediaControlsState.mic = true;
 
-                //stop and remove all prev audio tracks before adding new
-                for(let i = localParticipant.tracks.length - 1; i >= 0 ; i--){
-                    if(localParticipant.tracks[i].kind == 'video') continue;
-                    if(localParticipant.tracks[i].mediaStreamTrack.readyState == 'ended' || localParticipant.tracks[i].mediaStreamTrack.enabled == false) continue;
-                    if(localParticipant.tracks[i].screensharing) continue;
-
-                    log('toggleAudioInputs: stop prev tracks', localParticipant.tracks[i])
-                    localParticipant.tracks[i].stop();
-
-                    localParticipant.tracks.splice(i, 1);
-                }
-
-                var trackToAttach = new Track();
-                trackToAttach.sid = audioTrack.id;
-                trackToAttach.mediaStreamTrack = audioTrack;
-                trackToAttach.kind = audioTrack.kind;
-                trackToAttach.isLocal = true;
+                var trackToAttach = new Track(audioTrack, localParticipant);
                 trackToAttach.stream = audioStream;
 
-                var currentAudioTracks;
-                currentAudioTracks = localParticipant.tracks.filter(function (t) {
-                    return t.kind == 'audio' && !t.screensharing && t.mediaStreamTrack != null && t.mediaStreamTrack.enabled;
-                });
-
-                log('toggleAudioInputs: currentAudioTracks ' + currentAudioTracks.length);
                 log('toggleAudioInputs: micIsEnabled ' + app.localMediaControls.micIsEnabled());
 
+                app.mediaManager.attachTrack(trackToAttach, localParticipant);
+                app.localMediaControls.enableAudio([trackToAttach]);
 
-                if(app.localMediaControls.micIsEnabled() && currentAudioTracks.length != 0) {
-                    log('toggleAudioInputs: replace track');
-                    if(!(typeof cordova != 'undefined' && _isiOS && options.useCordovaPlugins)) app.localMediaControls.replaceTrack(audioTrack);
-                    app.mediaManager.attachTrack(trackToAttach, localParticipant);
-                    if(callback) callback();
-                } else {
-                    log('toggleAudioInputs: add track');
-
-                    app.mediaManager.attachTrack(trackToAttach, localParticipant);
-                    app.localMediaControls.enableAudio();
-
-                    app.event.dispatch('audioInputToggled');
-                    if(callback) callback();
+                var micAudioTracks = localParticipant.audioTracks({ screensharing: false });
+                for (let i = micAudioTracks.length - 1; i >= 0; i--) {
+                    if (trackToAttach != micAudioTracks[i]) micAudioTracks[i].remove()
                 }
+
+                app.event.dispatch('audioInputToggled');
+                if (callback) callback();
             }
 
             log('toggleAudioInputs: before request', localParticipant.tracks.length)
@@ -4961,19 +5279,15 @@ Q.Media.WebRTCRoomClient = function app(options){
 
             var gotCameraStream = function(videoStream) {
                 var localVideoTrack = videoStream.getVideoTracks()[0];
+                
+                localParticipant.localMediaControlsState.camera = true;
 
-                //app.localMediaControls.disableVideo();
-
-                var trackToAttach = new Track();
-                trackToAttach.mediaStreamTrack = localVideoTrack;
-                trackToAttach.kind = localVideoTrack.kind;
-                trackToAttach.isLocal = true;
+                var trackToAttach = new Track(localVideoTrack, localParticipant);
                 trackToAttach.stream = videoStream;
                 if(_isMobile) {
                     trackToAttach.frontCamera = true;
                 }
-
-
+                
                 app.mediaManager.attachTrack(trackToAttach, localParticipant);
                 app.localMediaControls.enableVideo();
                 videoInputDevices = [];
@@ -5043,10 +5357,7 @@ Q.Media.WebRTCRoomClient = function app(options){
                 var localAudioTrack = audioStream.getAudioTracks()[0];
 
                 localParticipant.audioStream = audioStream;
-                var trackToAttach = new Track();
-                trackToAttach.mediaStreamTrack = localAudioTrack;
-                trackToAttach.kind = localAudioTrack.kind;
-                trackToAttach.isLocal = true;
+                var trackToAttach = new Track(localAudioTrack, localParticipant);
                 if(typeof cordova != "undefined" && _isiOS && options.useCordovaPlugins) {
                     trackToAttach.stream = audioStream;
                 }
@@ -5148,10 +5459,7 @@ Q.Media.WebRTCRoomClient = function app(options){
                 return;
             }*/
 
-            var trackToAttach = new Track();
-            trackToAttach.mediaStreamTrack = track;
-            trackToAttach.kind = track.kind;
-            trackToAttach.isLocal = true;
+            var trackToAttach = new Track(track, localParticipant);
             if(typeof cordova != "undefined" && _isiOS && options.useCordovaPlugins) {
                 trackToAttach.stream = stream;
             }
@@ -5204,6 +5512,10 @@ Q.Media.WebRTCRoomClient = function app(options){
         function cameraIsEnabled() {
             return cameraIsDisabled ? false : true;
         }
+        
+        function screensharingIsEnabled() {
+            return screensharingIsDisabled ? false : true;
+        }
 
         function audioOutputMode() {
             function getCurrentMode() {
@@ -5230,6 +5542,7 @@ Q.Media.WebRTCRoomClient = function app(options){
             }
         }
 
+        //we don't use this func for now as we don't support cordova apps for now (or tested it very long time ago)
         function replaceTrack(track, options) {
             log('replaceTrack');
             options = options || {};
@@ -5279,68 +5592,61 @@ Q.Media.WebRTCRoomClient = function app(options){
 
             cameraIsDisabled = false;
             app.event.dispatch('cameraEnabled');
-            app.signalingDispatcher.sendDataTrackMessage('online', {cameraIsEnabled: true});
+            app.signalingDispatcher.sendOnlineStatus();
 
         }
 
-        function enableVideoTracks() {
-            log('enableVideoTracks');
+        function enableScreenTracks(videoTracks) {
+            log('enableScreenTracks');
 
-            var videoTracks = localParticipant.videoTracks();
-            for (let p in roomParticipants) {
-
-                if (!roomParticipants[p].isLocal && roomParticipants[p].RTCPeerConnection != null && roomParticipants[p].RTCPeerConnection.connectionState != 'closed') {
-                    let participant = roomParticipants[p];
-                    if('ontrack' in participant.RTCPeerConnection) {
-
-                        log('enableVideoTracks: local videoTracks num = ' + videoTracks.length);
-
-                        for (let t in videoTracks) {
-                            if(videoTracks[t].mediaStreamTrack.readyState == 'ended' || !videoTracks[t].stream.active) continue;
-                            let trackToAdd = participant.filtersToApply.length != 0 ? videoTracks[t].videoProcessors[participant.sid].processedTrack : videoTracks[t]
-                            log('enableVideoTracks: addTrack: id = ' + (trackToAdd.mediaStreamTrack.id), trackToAdd.stream.id);
-                            let videoSenderExist = participant.RTCPeerConnection.getSenders().filter(function (sender) {
-                                return sender.track != null && sender.track.kind == 'video' && sender.track.id == trackToAdd.mediaStreamTrack.id;
-                            })[0];
-                            log('enableVideoTracks videoSenderExist ' + videoSenderExist != null);
-                            if(!videoSenderExist) participant.RTCPeerConnection.addTrack(trackToAdd.mediaStreamTrack, trackToAdd.stream);
-                            /*var params = sender.getParameters();
-
-                            for (let i = 0; i < params.codecs.length; i++) {
-                                if (params.codecs[i].mimeType == "video/rtx") {
-
-                                    var codecToApply = params.codecs[i];
-                                    params.codecs.splice(i, 1);
-                                    params.codecs.unshift(codecToApply);
-                                    break;
-                                }
-                            }
-
-                            sender.setParameters(params).catch(function(e){
-                                console.error(e.name + ': ' + e.message);
-                            });*/
-                        }
-
-                    } else {
-                        //localParticipant.videoStream are assigned in createTrackElement function
-                        participant.RTCPeerConnection.addStream(localParticipant.videoStream);
-                    }
-                }
+            if(!videoTracks) {
+                videoTracks = localParticipant.videoTracks(null, true);
             }
 
+            app.signalingDispatcher.addTracksToPeerConnections(videoTracks, { type: 'video', purpose: transceiverTypes.SCREEN_VIDEO  });
+
+            updateLocalMediaDeviceState();
+
+            app.localMediaControls.updateCurrentVideoInputDevice();
+            socket.emit('Media/webrtc/screensharingEnabled');
+            app.event.dispatch('screensharingEnabled');
+            app.signalingDispatcher.sendOnlineStatus();
+        }
+
+        function enableVideoTracks(videoTracks) {
+            log('enableVideoTracks');
+
+            if(!videoTracks) {
+                videoTracks = localParticipant.videoTracks(null, false);
+            }
+
+            app.signalingDispatcher.addTracksToPeerConnections(videoTracks, { type: 'video', purpose: transceiverTypes.REGULAR_VIDEO });
+
+            updateLocalMediaDeviceState()
+
+            app.localMediaControls.updateCurrentVideoInputDevice();
+            socket.emit('Media/webrtc/cameraEnabled');
+            app.event.dispatch('cameraEnabled');
+            app.signalingDispatcher.sendOnlineStatus();
+        }
+
+        function updateLocalMediaDeviceState() {
             cameraIsDisabled = localParticipant.tracks.filter(function (track) {
                 return track.kind == 'video' && !track.screensharing
             }).length == 0;
+
             screensharingIsDisabled = localParticipant.tracks.filter(function (track) {
-                return track.screensharing === true;
+                return track.kind == 'video' && track.screensharing === true;
+            }).length == 0;
+            
+            micIsDisabled = localParticipant.tracks.filter(function (track) {
+                return track.kind == 'audio' && !track.screensharing;
             }).length == 0;
 
+            localParticipant.localMediaControlsState.camera = !cameraIsDisabled;
+            localParticipant.localMediaControlsState.screen = !screensharingIsDisabled;
+            localParticipant.localMediaControlsState.mic = !micIsDisabled;
 
-            app.localMediaControls.updateCurrentVideoInputDevice();
-            localParticipant.localMediaControlsState.camera = true;
-            socket.emit('Media/webrtc/cameraEnabled');
-            app.event.dispatch('cameraEnabled');
-            app.signalingDispatcher.sendDataTrackMessage('online', {cameraIsEnabled: true});
         }
 
         /**
@@ -5363,106 +5669,29 @@ Q.Media.WebRTCRoomClient = function app(options){
                 })
             }
 
-            removeFromTracks();
-
-            for (let i = 0; i < tracksToDisable.length; i++) {
-                if (tracksToDisable[i].mediaStreamTrack.readyState != 'ended') {
-                    tracksToDisable[i].stop();
-                }
+            for (let i = tracksToDisable.length - 1; i >= 0; i--) {
+                tracksToDisable[i].remove()
             }
-           
-            var screensharingTracksOnly = tracksToDisable && tracksToDisable.filter(function (track) {
-                return track.screensharing === true;
-            }).length == tracksToDisable.length;
 
-            log('disableVideoTracks screensharingTracksOnly=' + screensharingTracksOnly);
-
-            for (let p in roomParticipants) {
-                if (!roomParticipants[p].isLocal && roomParticipants[p].RTCPeerConnection != null && roomParticipants[p].RTCPeerConnection.connectionState != 'closed') {
-                    let participant = roomParticipants[p];
-                    if ('ontrack' in participant.RTCPeerConnection) {
-                        removeVideoSenders(participant)
-                    } else {
-                        removeVideoStream(participant)
-                    }
-                }
-                localParticipant.videoStream = null;
-            }
+            app.signalingDispatcher.removeTracksFromPeerConnections(tracksToDisable, 'video');
             
-            function removeFromTracks() {
-                for (let i = localParticipant.tracks.length - 1; i >= 0; i--) {
-                    let track = localParticipant.tracks[i];
-                    if (tracksToDisable && tracksToDisable.indexOf(track) === -1) continue;
-                    localParticipant.tracks.splice(i, 1);
-                }
-            }
+            localParticipant.videoStream = null;
 
-            function removeVideoSenders(participant) {
-                let nativeTracksToDisable = [];
-                //take into account if user sends processed track to somebody (e.g. with removed bg)
-                for (let n in tracksToDisable) {
-                    nativeTracksToDisable.push(tracksToDisable[n].mediaStreamTrack);
-                    if (tracksToDisable[n].videoProcessors[participant.sid] && tracksToDisable[n].videoProcessors[participant.sid].processedTrack) {
-                        nativeTracksToDisable.push(tracksToDisable[n].videoProcessors[participant.sid].processedTrack.mediaStreamTrack);
-                    }
-                }
-                let videoSenders = participant.RTCPeerConnection.getSenders().filter(function (sender) {
-                    return sender.track != null && sender.track.kind == 'video' && nativeTracksToDisable.indexOf(sender.track) != -1;
-                });
+            updateLocalMediaDeviceState();
 
-                log('disableVideoTracks: videoSenders', videoSenders);
-
-                if (videoSenders.length != 0) {
-                    for (let s = videoSenders.length - 1; s >= 0; s--) {
-                        participant.RTCPeerConnection.removeTrack(videoSenders[s]);
-                    }
-                }
-            }
-
-            //for older browsers or cordova
-            function removeVideoStream(participant) {
-                var RTCLocalStreams = participant.RTCPeerConnection.getLocalStreams();
-                if (tracksToDisable != null) {
-                    RTCLocalStreams = RTCLocalStreams.filter(function (streamObj) {
-                        let videoTracks = streamObj.getVideoTracks();
-                        for (let t in videoTracks) {
-                            if (tracksToDisable.map(function (e) { return e.mediaStreamTrack; }).indexOf(videoTracks[t]) != -1) return true;
-                        }
-                        return false;
-                    });
-                }
-                for (let s in RTCLocalStreams) {
-                    log('disableVideoTracks: remove stream from PC')
-
-                    let videoTracks = RTCLocalStreams[s].getVideoTracks();
-                    for (let v in videoTracks) {
-                        videoTracks[v].stop();
-                    }
-
-                    participant.RTCPeerConnection.removeStream(RTCLocalStreams[s]);
-
-                }
-            }
-
-            if(screensharingTracksOnly) {
-                screensharingIsDisabled = true;
-            } else {
-                cameraIsDisabled = true;
-            }
-            //currentCameraDevice = null;
             updateCurrentVideoInputDevice();
-            app.signalingDispatcher.sendDataTrackMessage('online', {cameraIsEnabled: false});
-
-            localParticipant.localMediaControlsState.camera = false;
+            app.signalingDispatcher.sendOnlineStatus();
             socket.emit('Media/webrtc/cameraDisabled');
             app.event.dispatch('cameraDisabled');
 
         }
 
         /*Adds existing audio tracks to each peer connection. If track doesn't exist, new track will be requested. */
-        function enableAudioTracks(failureCallback) {
+        function enableAudioTracks(audioTracks) {
             log('enableAudioTracks START');
-            var audioTracks = localParticipant.audioTracks();
+             if(!audioTracks) {
+                audioTracks = localParticipant.audioTracks({ screensharing: false });
+            }
             log('enableAudioTracks: tracks num = ' + audioTracks.length);
 
             if('ontrack' in testPeerConnection && audioTracks.length == 0) {
@@ -5473,9 +5702,8 @@ Q.Media.WebRTCRoomClient = function app(options){
                             if (e.track.mediaStreamTrack.id == audioTrack.id) {
                                 enableAudioTracks();
 
-                                micIsDisabled = false;
-                                localParticipant.localMediaControlsState.mic = true;
-                                app.signalingDispatcher.sendDataTrackMessage('online', {micIsEnabled: true});
+                                updateLocalMediaDeviceState();
+                                app.signalingDispatcher.sendOnlineStatus();
                                 app.event.dispatch('micEnabled');
                             }
                             app.event.off('trackAdded', enableAudioTrack);
@@ -5490,94 +5718,18 @@ Q.Media.WebRTCRoomClient = function app(options){
 
                 app.localMediaControls.requestMicrophone(requestMicrophoneCallback, function (e) {
                     console.error(e.message);
-
-                    if (failureCallback != null) failureCallback(e);
+                    updateLocalMediaDeviceState();
                 });
 
                 return;
-            } else if(!('ontrack' in testPeerConnection) && 'onaddstream' in testPeerConnection && localParticipant.audioStream == null) {
-                app.localMediaControls.requestMicrophone(function (audioStream) {
-                    for (let p in roomParticipants) {
-                        if (!roomParticipants[p].isLocal && roomParticipants[p].RTCPeerConnection != null && roomParticipants[p].RTCPeerConnection.connectionState != 'closed') {
-                            if('ontrack' in roomParticipants[p].RTCPeerConnection){
-                                if (audioStream != null) roomParticipants[p].RTCPeerConnection.addTrack(audioStream.getAudioTracks()[0], audioStream);
-                            } else {
-                                if (audioStream != null) roomParticipants[p].RTCPeerConnection.addStream(audioStream);
-                            }
-                        }
-                    }
-                }, function () {
-                    alert('Unable access microphone');
-                });
-                return;
-
             }
 
-            for (let p in roomParticipants) {
-                if(!roomParticipants[p].RTCPeerConnection || roomParticipants[p].isLocal || roomParticipants[p].RTCPeerConnection.connectionState == 'closed') continue;
-                if('ontrack' in roomParticipants[p].RTCPeerConnection){
-
-                    log('enableAudioTracks audioTracks num = ' + audioTracks.length);
-
-                    var audioSenders = roomParticipants[p].RTCPeerConnection.getSenders().filter(function (sender) {
-                        return sender.track && sender.track.kind == 'audio';
-                    });
-
-                    
-                    var tracksToAdd = [];
-                    for(let i = audioTracks.length - 1; i >= 0 ; i--){
-                        log('enableAudioTracks: check already exists', audioTracks[i]);
-
-                        let trackExists = false;
-                        
-                        for(let s = audioSenders.length - 1; s >= 0 ; s--){
-                            if(audioTracks[i].mediaStreamTrack.id == audioSenders[s].track.id) {
-                                log('enableAudioTracks: track already exists', audioSenders[s].track);
-                                trackExists = true;
-                                break;
-                            }
-                        }
-
-                        if(!trackExists) {
-                            tracksToAdd.push(audioTracks[i]);
-                        }
-                    }
-
-                    //if(trackExists) continue;
-
-                    if(_isiOS && typeof cordova == 'undefined') {
-                        for (let t in tracksToAdd) {                            
-                            tracksToAdd[t].mediaStreamTrack.enabled = true;
-                            roomParticipants[p].RTCPeerConnection.addTrack(tracksToAdd[t].mediaStreamTrack);
-                            
-                        }
-                    } else {
-                        for (let t in tracksToAdd) {
-                            if(tracksToAdd[t].mediaStreamTrack.readyState == 'ended') {
-                                continue;
-                            }
-                            roomParticipants[p].RTCPeerConnection.addTrack(tracksToAdd[t].mediaStreamTrack);
-                        }
-                    }
-
-                } else {
-                    log('enableAudioTracks: enable tracks of stream')
-
-                    var RTCLocalStreams = roomParticipants[p].RTCPeerConnection.getLocalStreams();
-                    for (let s in RTCLocalStreams) {
-                        var audioTracks = RTCLocalStreams[s].getAudioTracks();
-                        for(let v in audioTracks) {
-                            audioTracks[v].enabled = true;
-                        }
-
-                    }
-                }
-            }
-            micIsDisabled = false;
+            app.signalingDispatcher.addTracksToPeerConnections(audioTracks, { type: 'audio', purpose: transceiverTypes.MIC_AUDIO });
+            
+            updateLocalMediaDeviceState();
             app.localMediaControls.updateCurrentAudioInputDevice();
-            localParticipant.localMediaControlsState.mic = true;
             socket.emit('Media/webrtc/micEnabled');
-            app.signalingDispatcher.sendDataTrackMessage('online', {micIsEnabled: true});
+            app.signalingDispatcher.sendOnlineStatus();
             app.event.dispatch('micEnabled');
 
         }
@@ -5592,21 +5744,15 @@ Q.Media.WebRTCRoomClient = function app(options){
             
             let audioTracks = localParticipant.audioTracks();
 
-            removeTracksFromPeerConnections(audioTracks);
-
-            /* var microphoneAudios = localParticipant.tracks.filter(function (trackObj) {
-                return trackObj.kind == 'audio' && trackObj.screensharing != true && trackObj.mediaStreamTrack.readyState != 'ended';
-            }); */
+            app.signalingDispatcher.removeAudioFromPeerConnections(audioTracks.map(function (t) {
+                return t.mediaStreamTrack;
+            }));
             
-            micIsDisabled = true;
+            updateLocalMediaDeviceState();
             currentAudioInputDevice = null;
-            localParticipant.localMediaControlsState.mic = false;
             socket.emit('Media/webrtc/micDisabled');
             app.event.dispatch('micDisabled');
-            var info = {
-                micIsEnabled: false
-            }
-            app.signalingDispatcher.sendDataTrackMessage('online', info);
+            app.signalingDispatcher.sendOnlineStatus();
         }
 
         function removeTracksFromPeerConnections(tracksToRemove) {
@@ -5666,6 +5812,7 @@ Q.Media.WebRTCRoomClient = function app(options){
 
         return {
             enableVideo: enableVideoTracks,
+            enableScreenTracks: enableScreenTracks,
             disableVideo: disableVideoTracks,
             replaceTrack: replaceTrack,
             enableAudio: enableAudioTracks,
@@ -5685,6 +5832,7 @@ Q.Media.WebRTCRoomClient = function app(options){
             addTrack: addTrack,
             micIsEnabled: micIsEnabled,
             cameraIsEnabled: cameraIsEnabled,
+            screensharingIsEnabled: screensharingIsEnabled,
             speakerIsEnabled: speakerIsEnabled,
             loadDevicesList: loadDevicesList,
             updateCurrentVideoInputDevice: updateCurrentVideoInputDevice,
@@ -5995,11 +6143,7 @@ Q.Media.WebRTCRoomClient = function app(options){
                 log('iosrtcRTCPeerConnection : trackReceived : track ' + track.kind)
 
                 function addTrack() {
-                    var trackToAttach = new Track();
-                    trackToAttach.sid = track.sid;
-                    trackToAttach.kind = track.kind;
-                    trackToAttach.mediaStreamTrack = track;
-                    trackToAttach.isLocal = true;
+                    var trackToAttach = new Track(track, localParticipant);
                     trackToAttach.stream = stream;
                     //localParticipant.videoStream = stream;
 
