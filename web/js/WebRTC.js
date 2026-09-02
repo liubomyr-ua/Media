@@ -1393,13 +1393,15 @@
                 this.videoScreen = {
                     screenEl: null,
                     nameEl: null,
-                    videoCon: null
+                    videoCon: null,
+                    avatarImg: null
                 };
                 this.audioScreen = {
                     screenEl: null,
                     nameEl: null,
                     avatarCon: null,
-                    avatarImgCon: null
+                    avatarImgCon: null,
+                    avatarImg: null
                 };
                 this.tracks = [];
                 this.track = null;
@@ -1540,8 +1542,8 @@
                         let dummy = document.createElement('DIV');
                         dummy.className = 'Media_webrtc_chat-participant-avatar-dummy';
                         //avatarContainer.appendChild(dummy);
-                        avatarContainer.appendChild(thisInstance.audioScreen.avatarWrapper);
-                        thisInstance.audioScreen.avatarWrapper.appendChild(thisInstance.audioScreen.avatarImg);
+                        
+                        avatarContainer.appendChild(thisInstance.videoScreen.avatarWrapper);
                         thisInstance.videoScreen.videoCon.appendChild(avatarContainer);
                     }
 
@@ -1915,6 +1917,11 @@
                 var participantNameText = document.createElement("DIV");
                 var userId = screen.participant.identity != null ? screen.participant.identity.split('\t')[0] : Q.Users.loggedInUser.id;
 
+                screen.videoScreen.avatarImg = screen.participant.avatar.getImg()
+                screen.videoScreen.avatarWrapper = document.createElement("DIV");
+                screen.videoScreen.avatarWrapper.className = 'Media_webrtc_chat-participant-wr-avatar';
+                screen.videoScreen.avatarWrapper.appendChild(screen.videoScreen.avatarImg);
+
                 Q.activate(
                     Q.Tool.setUpElement(
                         participantNameText, // or pass an existing element
@@ -2046,34 +2053,18 @@
                 var avatarWrapper = screen.audioScreen.avatarWrapper = document.createElement("DIV");
                 avatarWrapper.className = 'Media_webrtc_chat-participant-wr-avatar';
                 chatParticipantAvatarInner.appendChild(avatarWrapper);
+                participantNameText.innerHTML = screen.participant.username;
                 
                 var userId = screen.participant.identity != null ? screen.participant.identity.split('\t')[0] : Q.Users.loggedInUser.id;
 
-                Q.Streams.Avatar.get(userId, function (err, avatar) {
-                    if (!avatar) {
-                        return;
-                    }
-                    log('createAudioScreen: setAvatar', screen);
+                screen.audioScreen.avatarImg = screen.participant.avatar.getImg();
+                screen.audioScreen.avatarWrapper.appendChild(screen.audioScreen.avatarImg);
 
-                    participantNameText.innerHTML = avatar.firstName;
-                    var largestSize = Q.largestSize(Q.image.sizes['Users/icon'], false, {
-                        minimumDimensions: '400x400'
-                    });
-                    var src = Q.url(avatar.iconUrl(largestSize));
-                    if(src != null) {
-                        var avatarImg = new Image();
-                        avatarImg.src = src;
-                        avatarImg.setAttribute('draggable', false);
-                        screen.audioScreen.avatarImg = avatarImg;
-                        screen.audioScreen.avatarWrapper.appendChild(avatarImg);
-
-                        if(screen.activeScreenType == 'audio') {
-                            screen.fillAudioScreenWithAvatarOrVideo();
-                        } else {
-                            screen.fillVideoScreenWithAvatarOrVideo();
-                        }
-                    }
-                });
+                if (screen.activeScreenType == 'audio') {
+                    screen.fillAudioScreenWithAvatarOrVideo();
+                } else {
+                    screen.fillVideoScreenWithAvatarOrVideo();
+                }
 
                 chatParticipantAvatarCon.addEventListener('click', function (e) {
                     e.preventDefault();
@@ -2150,24 +2141,67 @@
                 return screenToAttach;
             }
 
+            function updateScreensState(participant) {
+                function swapScreensKeepingActive(screenToShow, screenToHide) {
+                    let sourceScreen = participant.screensByPorpose[screenToShow];
+                    let hiddenScreen = participant.screensByPorpose[screenToHide];
+                    if (participant.screensByPorpose[screenToShow].isRendered() && participant.screensByPorpose[screenToHide].isRendered()) {
+                        participant.screensByPorpose[screenToHide].hide();
+                    } else if (participant.screensByPorpose[screenToHide].isRendered() && !participant.screensByPorpose[screenToShow].isRendered()) {
+                        let screenToSwap = participant.screensByPorpose[screenToShow];
+                        participant.screensByPorpose[screenToShow] = participant.screensByPorpose[screenToHide]
+                        participant.screensByPorpose[screenToHide] = screenToSwap
+                    } else {
+                        participant.screensByPorpose[screenToShow].show();
+                        participant.screensByPorpose[screenToHide].hide();
+                    }
+
+                    if (participant.screensByPorpose[screenToHide]) {
+                        participant.screensByPorpose[screenToHide].moveAudioVisualization(participant.screensByPorpose[screenToShow]);
+                    }
+                    if (sourceScreen != participant.screensByPorpose[screenToShow]) {
+                        participant.screensByPorpose[screenToShow].videoTrack = sourceScreen.videoTrack;
+                        participant.screensByPorpose[screenToHide].videoTrack = hiddenScreen.videoTrack;
+                    }
+
+                    participant.screensByPorpose.cameraScreen.screensharing = false;
+                    participant.screensByPorpose.screensharingScreen.screensharing = true;
+                    //participant.screensByPorpose.screensharingScreen.pendingScreensharing = participant.screensByPorpose.cameraScreen.pendingScreensharing = false;
+                }
+
+                //console.log('updateScreenAccordingToContent roomScreens', roomScreens.length)
+                if (viewMode != 'audio') {
+                    if (participant.localMediaControlsState.camera && (participant.localMediaControlsState.screen || participant.localMediaControlsState.pendingScreensharing)) {
+                        if (participant.screensByPorpose.cameraScreen) participant.screensByPorpose.cameraScreen.show();
+                        if (participant.screensByPorpose.screensharingScreen) {
+                            participant.screensByPorpose.screensharingScreen.show();
+                            participant.screensByPorpose.screensharingScreen.moveAudioVisualization(participant.screensByPorpose.cameraScreen);
+                        }
+                    } else if (!participant.localMediaControlsState.camera && !participant.localMediaControlsState.screen && !participant.localMediaControlsState.pendingScreensharing) {
+                        swapScreensKeepingActive('cameraScreen', 'screensharingScreen');
+
+                    } else if (participant.localMediaControlsState.camera) {
+                        swapScreensKeepingActive('cameraScreen', 'screensharingScreen');
+                    } else if (participant.localMediaControlsState.screen || participant.localMediaControlsState.pendingScreensharing) {
+                        swapScreensKeepingActive('screensharingScreen', 'cameraScreen');
+                    }
+                } else {
+                    swapScreensKeepingActive('cameraScreen', 'screensharingScreen');
+                }
+            }
+
             function updateScreenAccordingToContent(participant) {
                 console.log('updateScreenAccordingToContent START', participant)
                 //console.trace()
                 //we should debounce screen updating as there can be different events that can trigger this
                 //e.g. track unmuted can be triggered before participant.localMediaControlsState.camera becomes true
                 //this can cause flickering etc.
-                if(participant.screensUpdateDebouncer) {
+                /* if(participant.screensUpdateDebouncer) {
                     participant.screensUpdateDebouncer();
                     return;
                 }
-                participant.screensUpdateDebouncer = Q.debounce(function () {
+                participant.screensUpdateDebouncer = Q.debounce(function () { */
                     if(participant.screens.length === 0) return;
-                    let cameraScreen = participant.screens.filter(function (o) {
-                        return !o.screensharing;
-                    })[0];
-                    let screensharingScreen = participant.screens.filter(function (o) {
-                        return o.screensharing === true;
-                    })[0];
 
                     /* for (let i in participant.tracks) {
                         let track = participant.tracks[i];
@@ -2177,51 +2211,7 @@
                         }
                     } */
 
-                    function swapScreensKeepingActive(screenToShow, screenToHide) {
-                        let sourceScreen = participant.screensByPorpose[screenToShow];
-                        if (participant.screensByPorpose[screenToShow].isRendered() && participant.screensByPorpose[screenToHide].isRendered()) {
-                            participant.screensByPorpose[screenToHide].hide();
-                        } else if (participant.screensByPorpose[screenToHide].isRendered() && !participant.screensByPorpose[screenToShow].isRendered()) {
-                            let screenToSwap = participant.screensByPorpose[screenToShow];
-                            participant.screensByPorpose[screenToShow] = participant.screensByPorpose[screenToHide]
-                            participant.screensByPorpose[screenToHide] = screenToSwap
-                        } else {
-                            participant.screensByPorpose[screenToShow].show();
-                            participant.screensByPorpose[screenToHide].hide();
-                        }
-
-                        if (participant.screensByPorpose[screenToHide]) {
-                            participant.screensByPorpose[screenToHide].moveAudioVisualization(participant.screensByPorpose[screenToShow]);
-                        }
-                        if(sourceScreen != participant.screensByPorpose[screenToShow]) {
-                            participant.screensByPorpose[screenToShow].videoTrack = sourceScreen.videoTrack;
-                            sourceScreen.videoTrack = null;
-                        }
-                       
-                        participant.screensByPorpose.cameraScreen.screensharing = false;
-                        participant.screensByPorpose.screensharingScreen.screensharing = true;
-                    }
-
-                    //console.log('updateScreenAccordingToContent roomScreens', roomScreens.length)
-                    if (viewMode != 'audio') {
-                        if (participant.localMediaControlsState.camera && participant.localMediaControlsState.screen) {
-                            if (participant.screensByPorpose.cameraScreen) participant.screensByPorpose.cameraScreen.show();
-                            if (participant.screensByPorpose.screensharingScreen) {
-                                participant.screensByPorpose.screensharingScreen.show();
-                                participant.screensByPorpose.screensharingScreen.moveAudioVisualization(participant.screensByPorpose.cameraScreen);
-                            }
-                        } else if (!participant.localMediaControlsState.camera && !participant.localMediaControlsState.screen) {
-                            swapScreensKeepingActive('cameraScreen', 'screensharingScreen');
-
-                        } else if (participant.localMediaControlsState.camera) {
-                            swapScreensKeepingActive('cameraScreen', 'screensharingScreen');
-                        } else if (participant.localMediaControlsState.screen) {
-                            swapScreensKeepingActive('screensharingScreen', 'cameraScreen');
-                        }
-                    } else {
-                        swapScreensKeepingActive('cameraScreen', 'screensharingScreen');
-                    }
-                    
+                    updateScreensState(participant);
 
                     for (let i = participant.screens.length - 1; i >= 0; i--) {
                         let screen = participant.screens[i];
@@ -2290,8 +2280,8 @@
                     }
                     //updateLayout();
                     if(_controlsTool && _controlsTool.participantsListTool) _controlsTool.participantsListTool.updateItem(participant);
-                }, 100);
-                participant.screensUpdateDebouncer();           
+                /* }, 100);
+                participant.screensUpdateDebouncer();    */        
             }
 
             /**
@@ -2699,15 +2689,6 @@
                     loaderIcon.innerHTML = '<svg version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px"    viewBox="130.35 175.058 235.692 150.425"    enable-background="new 130.35 175.058 235.692 150.425" xml:space="preserve">  <path shape-rendering="auto" image-rendering="auto" color-rendering="auto" fill="#FFFFFF" d="M153.86,175.058   c-6.743,0-12.271,5.542-12.271,12.285v110.45c0,6.743,5.528,12.271,12.271,12.271h188.672c6.742,0,12.271-5.527,12.271-12.271   V187.343c0-6.743-5.527-12.285-12.271-12.285L153.86,175.058L153.86,175.058z M153.86,182.085h188.672   c2.971,0,5.243,2.285,5.243,5.257v110.45c0,2.972-2.272,5.243-5.243,5.243H153.86c-2.971,0-5.243-2.271-5.243-5.243V187.343   C148.617,184.371,150.889,182.085,153.86,182.085L153.86,182.085z"/>  <path fill="#FFFFFF" d="M130.35,312.092c0,7.418,5.123,13.391,11.483,13.391H354.56c6.36,0,11.482-5.973,11.482-13.391H130.35z    M265.75,316.858h-35.101c-0.542,0-0.978-0.437-0.978-0.978s0.436-0.979,0.978-0.979h35.101c0.542,0,0.978,0.436,0.978,0.979   C266.728,316.422,266.292,316.858,265.75,316.858z"/>  <path fill="#FFFFFF" d="M193.391,291.705c-0.146,0-0.294-0.021-0.44-0.063c-0.729-0.214-1.198-0.92-1.113-1.675   c7.413-65.442,58.168-70.528,73.548-70.528c1.435,0,2.632,0.042,3.541,0.09v-20.55c0-0.63,0.379-1.199,0.961-1.442   c0.58-0.242,1.252-0.113,1.701,0.332l32.512,32.179c0.296,0.293,0.463,0.694,0.463,1.111s-0.167,0.817-0.465,1.111l-32.512,32.114   c-0.448,0.443-1.119,0.575-1.7,0.33c-0.581-0.242-0.96-0.812-0.96-1.441v-20.548c-1.78-0.149-3.449-0.185-4.634-0.185   c-13.734,0-48,4.706-69.501,48.296C194.523,291.378,193.973,291.705,193.391,291.705z"/>  </svg>';
                     loaderCon.appendChild(loaderIcon);
                     screen.screenEl.appendChild(loaderCon);
-                    //screen.screensharing = true;
-
-                    //Q.Pointer.activateTouchlabels(document.body);
-
-                    if(_controlsTool && _controlsTool.participantsListTool) _controlsTool.participantsListTool.showScreen(screen);
-
-                    switchScreensMode('fullScreen', screen, false);
-                    screensRendering.updateLayout();
-
                 }
             }
 
@@ -3125,7 +3106,7 @@
                     var elements = []
                     log('toggleScreensClass roomScreens', roomScreens);
 
-                    var localScreensIncludedToRender = false;
+                    let localScreens = [];
                     for(var s in roomScreens) {
                         let screen = roomScreens[s];
                         if(screen.activeScreenType == 'audio') continue;
@@ -3140,55 +3121,19 @@
                             screen.screenEl.classList.add(maximizedScreenClass);
                         }
 
-                        if(screen.participant == activeScreen.participant && localScreensIncludedToRender == false) {
-                            var screensharingScreens = [];
-                            var cameraScreens = [];
-                            for(let c in screen.participant.screens) {
-                                let pScreen = screen.participant.screens[c];
-                                log('toggleScreensClass pScreen.isActive', pScreen.isActive);
-                                if(!pScreen.isActive) continue;
-                                if(pScreen.screensharing == true) {
-                                    log('toggleScreensClass screensharing=true');
-
-                                    screensharingScreens.push(pScreen.screenEl);
-                                    moveScreenBack.call(pScreen.screenEl);
-                                } else {
-                                    log('toggleScreensClass screensharing=false');
-
-                                    cameraScreens.push(pScreen.screenEl);
-                                    moveScreenFront.call(pScreen.screenEl);
-                                }
-                            }
-                            log('toggleScreensClass s', screensharingScreens, cameraScreens);
-
-                            //if(!screen.participant.isLocal) {
-                            log('toggleScreensClass s', screensharingScreens, cameraScreens);
-                            let scrns = cameraScreens.concat(screensharingScreens);
-                            log('toggleScreensClass scrns', scrns);
-
-                            scrns.map(function(el){
-                                log('toggleScreensClass map', el);
-
-                                elements.unshift(el);
-                            })
-                            /*} else {
-
-                                screensharingScreens.concat(cameraScreens).map(function(el){
-                                    log('toggleScreensClass map', el);
-
-                                    elements.unshift(el);
-                                })
-                            }*/
-
-                            localScreensIncludedToRender = true;
-
+                        if(screen.participant == activeScreen.participant) {
+                            localScreens.unshift(screen.screenEl);
+                            moveScreenBack.call(screen.screenEl);
                         } else if (screen.participant != activeScreen.participant) {
                             log('toggleScreensClass if2');
-
+                            
+                            moveScreenFront.call(screen.screenEl);
                             elements.push(screen.screenEl);
                         }
 
                     }
+
+                    elements = localScreens.concat(elements);
 
                     log('toggleScreensClass elements', elements);
                     for (var x in gridClasses) {
@@ -6366,111 +6311,6 @@
                 updateLayout();
             }
 
-
-            //this function replaces video with avatar inside screen when video was muted/ended.
-            //Usually we should ignore mute event for video of screensharing
-            function onVideoMute(track, participant, shouldBeUnmuted, counter) {
-                log('onVideoMute: START', track);
-
-                //if mute event was triggered multiple times, we should cancel timout after which the video be changed to avatar
-                //usually, track is muted multiple times when somebody shares screen/ browser's tab. If this tab has only static frame/content (without moving mouse or video in it),
-                //then the track will constantly fire mute/unmute event every few seconds (Chrome, Safari). So we need to avoid constant switching user's screen 
-                //content from video to avatar and back.
-                if(!counter && track.muteTimer) {
-                    clearTimeout(track.muteTimer);
-                    track.muteTimer = null;
-                }
-
-                if(!counter && !track.screensharing) {
-                    screensRendering.showLoader('muted', {screen: track.parentScreen, participant: participant});
-                }
-
-                screensRendering.hideLoader('videoTrackLoaded', {screen: track.parentScreen, participant: participant});
-
-                if(track.parentScreen == null || track.kind != 'video') return;
-
-                if(track.parentScreen.activeScreenType == 'audio') {
-                    track.parentScreen.fillAudioScreenWithAvatarOrVideo();
-                    return;
-                } 
-
-                log('onVideoMute: screens.length',  participant.screens.length);
-                let actionDone = false;
-                if(participant.screens.length == 1 && !track.parentScreen.hasLiveTracks('video')) {
-                    log('onVideoMute: 1', track.stream.active, track.parentScreen.hasLiveTracks('video'), track.parentScreen.tracks);
-
-                    track.parentScreen.fillVideoScreenWithAvatarOrVideo();
-                    if (track.parentScreen.screensharing) {
-                        log('onVideoMute: 1.3');
-                        track.parentScreen.screensharing = false;
-                    }
-                    actionDone = true;
-                   
-                } else if(participant.screens.length > 1 && !track.parentScreen.hasLiveTracks('video')) {
-                    log('onVideoMute: 2');
-                    removeScreenFromCommonList(track.parentScreen, true);
-                    if(track.parentScreen.screensharing) {
-                        log('onVideoMute: 2.1');
-                        track.parentScreen.screensharing = false;
-                    }
-                    actionDone = true;
-                }
-
-                //for now Chrome (maybe other) do not change MediaStream's status to inactive right after track was stopped by remote side
-                //so we need to check whether track is active after some time
-                if(counter == null) {
-                    counter = 0;
-                }
-                if(!actionDone && counter <= 10) {
-                    log('onVideoMute: timer', track.screensharing);
-
-                    track.muteTimer = setTimeout(function(){
-                        onVideoMute(track, participant, !track.screensharing && counter > 5 ? true : false, counter + 1)                    
-                    }, 1000);
-                }
-                
-            }
-
-            //Usually when video is muted, it is replaced by the user's avatar in its parent screen. So when video is UNmuted, we need to replace avatar
-            //with video back
-            function onVideoUnMute(track) {
-                log('mediaStreamTrack unmuted 1', track, track.stream.active);
-
-                if(track.unmuteTimer) {
-                    clearTimeout(track.unmuteTimer);
-                    track.unmuteTimer = null;
-                }
-
-                screensRendering.hideLoader('videoUnmuted', {screen: track.parentScreen, participant: track.participant});
-
-                if(track.parentScreen == null) { // usually there should be parentScreen, so it's little chance this condition will happen
-                    resumePlay();
-                    return;
-                }
-
-                updateScreenAccordingToContent(track.participant);
-
-                //probably (not sure) we need to append HTMLVideoElement to the DOM first (by calling fillVideo(Audio)ScreenWithAvatarOrVideo()) and then call .play() on it
-                //otherwise it may not work
-                resumePlay(track.screensharing ? true : false);
-
-                function resumePlay(checkPeriodicallyUntilePlay) {
-                    //The thing is that when video is muted, HTMLVideoElement is paused and when video is UNmuted, HTMLVideoElement will not resume playing automatically
-                    //so we need to resume playing manually. In particular this bug happens when somebody shares browser's tab: when there is no dynamic image in this tab,
-                    //video will constantly fire mute/unmute event every few seconds - this pauses video playback, so we need to resume it manually every time
-                    if(track.trackEl && track.trackEl.paused) {
-                        log('mediaStreamTrack unmuted play', track);
-    
-                        track.trackEl.play();
-                        if (checkPeriodicallyUntilePlay) {
-                            track.unmuteTimer = setTimeout(function () {
-                                resumePlay(checkPeriodicallyUntilePlay);
-                            }, 1000)
-                        }
-                    }
-                }
-            }
-
             function onVideoTrackLoaded(track) {
                 log('onVideoTrackLoaded', track)
                 /* if(track.active === false || track.parentScreen == null || track.kind != 'video') return;
@@ -6483,18 +6323,35 @@
             }
 
             function onScreensharingStarting(e) {                
-                let screenForScreensharing;
                 let screensharingTrack = e.participant.tracks.filter(function (scrn) {
                     return scrn.screensharing == true;
                 })[0];
+                e.participant.localMediaControlsState.pendingScreensharing = true;
 
-                screensharingTrack.pendingScreensharing = true;
-                if (!screensharingTrack.parentScreen) {
+                updateScreensState(e.participant);
+                let screenForScreensharing = e.participant.screensByPorpose['screensharingScreen'];
+
+                //remote user must always have track for screensharing (receiver.track)
+                if(screensharingTrack) screensharingTrack.pendingScreensharing = true;
+                /* if (!screensharingTrack.parentScreen) {
                     screenForScreensharing = attachVideoToScreen(screensharingTrack);
                     if(!screenForScreensharing) screenForScreensharing = screensharingTrack.parentScreen = createRoomScreen(e.participant, true);
-                    
+
+                } */
+                screensRendering.toggleLoader('screen-start', screenForScreensharing);
+
+                switchScreensMode('fullScreen', screenForScreensharing, false);
+                screensRendering.updateLayout();
+            }
+            function onScreensharingFailed(e) {                
+                e.participant.screensByPorpose.screensharingScreen.screensharing = false;
+                e.participant.localMediaControlsState.pendingScreensharing = false;
+                if(e.participant.screensByPorpose.screensharingScreen.videoTrack) e.participant.screensByPorpose.screensharingScreen.videoTrack.pendingScreensharing = false;
+                //screensRendering.toggleLoader(null, screen);
+                if (e.participant) screensRendering.updateScreenAccordingToContent(e.participant);
+                if (screensRendering.layoutState.currentModeChangedByUser === false) {
+                    screensRendering.switchToPreviousScreensMode();
                 }
-                screensRendering.toggleLoader('screen-start', screensharingTrack.parentScreen);
             }
 
             function onSomeonesCameraEnabled(participant) {
@@ -6564,10 +6421,9 @@
                 removeScreensByParticipant:removeScreensByParticipant,
                 removeScreenFromCommonList:removeScreenFromCommonList,
                 addScreenToCommonList:addScreenToCommonList,
-                onVideoMute:onVideoMute,
-                onVideoUnMute:onVideoUnMute,
                 onVideoTrackLoaded:onVideoTrackLoaded,
                 onScreensharingStarting:onScreensharingStarting,
+                onScreensharingFailed:onScreensharingFailed,
                 onSomeonesCameraEnabled:onSomeonesCameraEnabled,
                 onSomeonesMicEnabled:onSomeonesMicEnabled,
                 onSomeonesCameraDisabled:onSomeonesCameraDisabled,
@@ -6831,99 +6687,19 @@
          * @method bindConferenceEvents
          */
         function bindConferenceEvents(webrtcSignalingLib) {
-            function setRealName(participant, callback) {
-                var userId = participant.identity != null ? participant.identity.split('\t')[0] : null;
-
-                if(userId != null){
-                    var firstName;
-                    var lastName;
-                    var fullName = '';
-                    Q.Streams.get(userId, 'Streams/user/firstName', function () {
-                        if(!this || !this.fields) {
-                            console.warn('Error while getting Streams/user/firstName');
-                            return;
-                        }
-                        firstName = this.fields.content;
-                        if(firstName != null) {
-                            fullName += firstName;
-                        }
-                        try {
-                            Q.Streams.get(userId, 'Streams/user/lastName', function () {
-                                lastName = this.fields.content;
-
-                                if(lastName != null) {
-                                    fullName += ' ' + lastName;
-                                }
-
-                                participant.username = fullName;
-
-                                if(callback != null) callback({firstName:firstName, lastName:lastName});
-                            });
-                        } catch (e) {
-                            participant.username = fullName;
-                            if(callback != null) callback({firstName:firstName, lastName:lastName});
-                        }
-
-                    });
-                }
-            }
-            function setUserGreeting(participant, callback) {
-                var userId = participant.identity != null ? participant.identity.split('\t')[0] : null;
-                if(userId != null){
-                    Q.Streams.get(userId, 'Streams/greeting/' + Q.Users.communityId, function () {
-                        if(!this || !this.fields) {
-                            console.warn('Error while getting Streams/user/firstName');
-                            return;
-                        }
-                        participant.greeting = this.fields.content;
-                    });
-                }
-            }
-
-            function setUserAvatar(participant) {
-                log('setUserAvatar', participant);
-                var userId = participant.identity != null ? participant.identity.split('\t')[0] : null;
-
-                if(userId != null){
-                    Q.Streams.Avatar.get(userId, function (err, avatar) {
-                        if (!avatar) {
-                            return;
-                        }
-
-                        var size = Q.largestSize(Q.image.sizes['Users/icon']);
-                        var src = Q.url(avatar.iconUrl(size));
-                        if(src != null) {
-                            var avatarImg = new Image();
-                            avatarImg.src = src;
-                            log('setUserAvatar set');
-
-                            participant.avatar = {src:src, image:avatarImg};
-                        }
-
-
-                    });
-                }
-            }
-
             webrtcSignalingLib.event.on('log', function (params) {
                 appDebug.logInfo(params, true);
             });
 
-            webrtcSignalingLib.event.on('joined', function (participant) {
+            webrtcSignalingLib.event.on('joined', async function (participant) {
                 //if(document.querySelector('.Media_webrtc_instructions_dialog') == null) Q.Dialogs.pop();
-                setRealName(participant);
-                setUserAvatar(participant);
-                setUserGreeting(participant);
                 screensRendering.onParticipantConnected(participant);
             });
 
-            webrtcSignalingLib.event.on('participantConnected', function (participant) {
+            webrtcSignalingLib.event.on('participantConnected', async function (participant) {
                 log('user joined',  participant);
-                setRealName(participant, function(name){
-                    if(webrtcSignalingLib.initNegotiationState == 'ended') notice.show(text.webrtc.notices.joining.interpolate({userName: name.firstName}));
-                });
-                setUserAvatar(participant);
-                setUserGreeting(participant);
+                if(webrtcSignalingLib.initNegotiationState == 'ended') notice.show(text.webrtc.notices.joining.interpolate({userName: participant.username}));
+                
                 screensRendering.onParticipantConnected(participant);
 
                 if(webrtcSignalingLib.initNegotiationState == 'ended') {
@@ -7036,7 +6812,6 @@
             webrtcSignalingLib.event.on('trackMuted', function (e) {
                 log('track muted', e)
                 if(e.track.kind == 'video') {
-                    //screensRendering.onVideoMute(e.track, e.participant);
                     screensRendering.updateScreenAccordingToContent(e.participant);
                     screensRendering.updateLayout();
                 }
@@ -7045,7 +6820,6 @@
             webrtcSignalingLib.event.on('trackUnmuted', function (e) {
                 log('track unmuted', e)
                 if(e.track.kind == 'video') {
-                    //screensRendering.onVideoUnMute(e.track);
                     screensRendering.updateScreenAccordingToContent(e.participant);
                     screensRendering.updateLayout();
                 }
@@ -7080,15 +6854,22 @@
                 log('screen sharing is being started', e)
                 screensRendering.onScreensharingStarting(e);
             });
+            webrtcSignalingLib.event.on('localScreensharingStarting', function (e) {
+                log('screen sharing is being started', e)
+                screensRendering.onScreensharingStarting(e);
+            });
 
             webrtcSignalingLib.event.on('remoteScreensharingStarted', function (e) {
                 log('screen sharing is started', e)
+                if(e.participant.screensByPorpose.screensharingScreen.videoTrack) e.participant.screensByPorpose.screensharingScreen.videoTrack.pendingScreensharing = false;
+                e.participant.localMediaControlsState.pendingScreensharing = false;
+
                 screensRendering.updateScreenAccordingToContent(e.participant);
                 let screensharingScreen = e.participant.screens.filter(function (scrn) {
                     return scrn.screensharing == true;
                 })[0];
                 if(!screensharingScreen) return
-                screensharingScreen.videoTrack.pendingScreensharing = false;
+             
                 screensRendering.switchScreensMode('fullScreen', screensharingScreen);
             });
 
@@ -7110,26 +6891,11 @@
             });
             webrtcSignalingLib.event.on('remoteScreensharingFailed', function (e) {
                 log('screen sharing failed')
-
-                for(let i = e.participant.screens.length - 1; i >= 0; i--) {
-                    let screen = e.participant.screens[i];
-                    if(!screen.screensharing || screen.hasLiveTracks('video')) continue;
-                    screen.screensharing = false;
-                    screensRendering.toggleLoader(null, screen);
-                    if (e.participant.getActiveScreens().length > 1) {
-                        //screen.reset();
-                        screensRendering.removeScreenFromCommonList(screen, true);
-                    } else {
-                        //screen.reset();
-                    }
-                    
-                    if(e.participant) screensRendering.updateScreenAccordingToContent(e.participant);
-                    if (screensRendering.layoutState.currentModeChangedByUser === false) {
-                        screensRendering.switchToPreviousScreensMode();
-                    }
-                    //screensRendering.updateLayout();
-                    break;
-                }
+                screensRendering.onScreensharingFailed(e);
+            });
+            webrtcSignalingLib.event.on('localScreensharingFailed', function (e) {
+                log('local screen sharing failed')
+                screensRendering.onScreensharingFailed(e);
             });
             webrtcSignalingLib.event.on('screensharingStopped', function (e) {
                 //screensharingStopped is local only event that is fired when localParticipant stops sharing screen

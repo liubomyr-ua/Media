@@ -343,6 +343,9 @@ Q.Media.WebRTCRoomClient = function app(options){
                 if(typeof cordova != 'undefined' && _isiOS && options.useCordovaPlugins && this.tracks[t].stream != null) {
                     this.tracks[t].stream.getTracks()[0].stop();
                 }
+                if(typeof this.tracks[t].destroyTrackHandlers === 'function') {
+                    this.tracks[t].destroyTrackHandlers();
+                }
             }
 
             if(this.RTCPeerConnection != null) this.RTCPeerConnection.close();
@@ -455,6 +458,75 @@ Q.Media.WebRTCRoomClient = function app(options){
         this.eventDispatcher = new Q.Media.WebRTC.EventSystem();
     }
 
+    Participant.setUserNameAndAvatar = function (participant) {
+        log('setUserNameAndAvatar', participant);
+        return new Promise(function (resolve, reject) {
+            var userId = participant.identity != null ? participant.identity.split('\t')[0] : null;
+
+            if (userId != null) {
+                Q.Streams.Avatar.get(userId, function (err, avatar) {
+                    if (!avatar) {
+                        return;
+                    }
+                    participant.username = avatar.displayName();
+                    var size = Q.largestSize(Q.image.sizes['Users/icon'], false, {
+                        minimumDimensions: '400x400'
+                    });
+                    var src = Q.url(avatar.iconUrl(size));
+                    if (src != null) {
+                        var avatarImg = new Image();
+                        avatarImg.src = src;
+                        participant.avatar = { 
+                            src: src, 
+                            image: avatarImg, 
+                            getImg: function() {
+                                var avatarImg = new Image();
+                                avatarImg.src = participant.avatar.src;
+                                avatarImg.setAttribute('draggable', false);
+
+                                return avatarImg;
+                            }
+                        };
+                        resolve(avatarImg);
+                    }
+                });
+            }
+        });
+    }
+
+    Participant.setUserGreeting = function (participant) {
+        return new Promise(function (resolve, reject) {
+            var userId = participant.identity != null ? participant.identity.split('\t')[0] : null;
+            if (userId != null) {
+                Q.Streams.get(userId, 'Streams/greeting/' + Q.Users.communityId, function () {
+                    if (!this || !this.fields) {
+                        console.warn('Error while getting Streams/user/firstName');
+                        return reject();
+                    }
+                    participant.greeting = this.fields.content;
+                    resolve();
+                });
+            }
+        });
+    }
+
+    Participant.create = async function (data) {
+        let participantInstance = new this();
+        participantInstance.sid = data.sid;
+        participantInstance.identity = data.identity;
+        participantInstance.online = data.online;
+        participantInstance.connectedTime = Date.now();
+
+        //remote participant
+        participantInstance.localInfo = data.localInfo;
+        participantInstance.access = data.access;
+        participantInstance.connection = data.connection;
+
+        await Participant.setUserNameAndAvatar(participantInstance);
+        await Participant.setUserGreeting(participantInstance).catch(function() {});
+        return participantInstance;
+    }
+
     function LocalParticipant() {
         Participant.call(this);
         /**
@@ -496,7 +568,10 @@ Q.Media.WebRTCRoomClient = function app(options){
          */
         this.filtersToApply = [];
     }
+    LocalParticipant.__proto__ = Participant;
     LocalParticipant.prototype = Object.create(Participant.prototype); 
+    LocalParticipant.prototype.constructor = LocalParticipant;
+
     app.LocalParticipant = LocalParticipant;
 
     function RemoteParticipant() {
@@ -672,7 +747,10 @@ Q.Media.WebRTCRoomClient = function app(options){
 
         };
     }
+
+    RemoteParticipant.__proto__ = Participant;
     RemoteParticipant.prototype = Object.create(Participant.prototype);
+    RemoteParticipant.prototype.constructor = RemoteParticipant;
     app.RemoteParticipant = RemoteParticipant;
 
     function Track(mediaStreamTrack, participant) {
@@ -691,9 +769,12 @@ Q.Media.WebRTCRoomClient = function app(options){
         this.metadataLoaded = false;
         this.videoProcessors = {}; //if there is need to send filtered video for some participants, this property contains info about it
         this.remove = function () {
+            if (typeof this.destroyTrackHandlers === 'function') {
+                this.destroyTrackHandlers();
+            }
 
             this.stop()
-            
+
             if(this.parentScreen != null) {
                 for(let i = this.parentScreen.tracks.length - 1; i >=0; i--) {
                     if(this.parentScreen.tracks[i] == this) {
@@ -1088,209 +1169,257 @@ Q.Media.WebRTCRoomClient = function app(options){
             log('createTrackElement: START' + track.kind);
             log('createTrackElement: ', track, track.stream);
             log('createTrackElement: local ' + participant.isLocal);
-            var remoteStreamEl, stream;
 
-            if(track.kind == 'audio') {
-                log('createTrackElement: audio stream exists');
-                log('createTrackElement: audio stream exists: el exists');
-                if(track.audioEl != null) {
-                    try {
-                        log('createTrackElement: audio stream exists');
-                        log('createTrackElement: audio stream exists: el exists');
-    
-                        remoteStreamEl = participant.audioEl;
-                        //remoteStreamEl.srcObject = stream = track.stream;
-                        remoteStreamEl.srcObject.addTrack(track.mediaStreamTrack);
-                        track.stream.removeTrack(track.mediaStreamTrack);
-                        track.stream = stream = remoteStreamEl.srcObject;
-    
-                    } catch(e) {
-                        console.error(e.name + ': ' + e.message)
-                    }
-    
-                } else {
-                    log('createTrackElement: stream does not exist');
-    
-                    remoteStreamEl = document.createElement(track.kind);
-                    
-                    try{
-                        if(options.useCordovaPlugins && typeof cordova != "undefined" && _isiOS && participant.isLocal && (participant.audioStream != null || participant.videoStream != null)) {
-    
-                            stream = track.kind == 'audio' ? participant.audioStream : participant.videoStream
-                        } else {
-                            stream = new MediaStream();
-                        }
-                    } catch(e){
-                        console.error(e.name + ': ' + e.message)
-                    }
-
-                    stream.addTrack(track.mediaStreamTrack);
-    
-                    try{
-                        remoteStreamEl.srcObject = stream;
-                    } catch(e){
-                        console.error(e.name + ': ' + e.message)
-                    }
-                    track.stream = stream;
-                }
-            } else if(track.kind == 'video') {
-                if(track.stream != null) {
-                    try {
-                        log('createTrackElement: video: stream exists');
-                        remoteStreamEl = document.createElement(track.kind);
-                        remoteStreamEl.srcObject = stream = track.stream;
-                    } catch(e) {
-                        console.error(e.name + ': ' + e.message)
-                    }
-    
-                } else {
-                    log('createTrackElement: stream does not exist');
-    
-                    remoteStreamEl = document.createElement(track.kind);
-    
-                    try{
-                        if(options.useCordovaPlugins && typeof cordova != "undefined" && _isiOS && participant.isLocal && (participant.audioStream != null || participant.videoStream != null)) {
-    
-                            stream = track.kind == 'audio' ? participant.audioStream : participant.videoStream
-                        } else {
-                            stream = new MediaStream();
-                        }
-                    } catch(e){
-                        console.error(e.name + ': ' + e.message)
-                    }
-    
-    
-                    stream.addTrack(track.mediaStreamTrack);
-    
-                    try{
-                        remoteStreamEl.srcObject = stream;
-                    } catch(e){
-                        console.error(e.name + ': ' + e.message)
-                    }
-                    track.stream = stream;
-                }
+            //tracks every listener added below so they can all be torn down at once (e.g. when the track/participant is removed)
+            var trackedListeners = [];
+            function on(target, event, handler) {
+                target.addEventListener(event, handler);
+                trackedListeners.push({ target: target, event: event, handler: handler });
             }
-            
-            remoteStreamEl.controls = false;
-            remoteStreamEl.disablepictureinpicture = false;
-            if(!participant.isLocal && track.kind == 'video') {
-                remoteStreamEl.muted = true;
-                remoteStreamEl.autoplay = true;
-                remoteStreamEl.playsInline = true;
-                remoteStreamEl.setAttribute('webkit-playsinline', true);
-
-                remoteStreamEl.setAttributeNode(document.createAttribute('webkit-playsinline'));
-                remoteStreamEl.setAttributeNode(document.createAttribute('autoplay'));
-                remoteStreamEl.setAttributeNode(document.createAttribute('playsInline'));
-                remoteStreamEl.setAttributeNode(document.createAttribute('muted'));
-                //remoteStreamEl.load();
-
-                //for some reason, when remote video track is removed from peer connection, it has still readyState="live" on receiver's side (should be "ended").
-                //but if to check parent MediaStream of this track, it will become stream.active=false after few seconds
-                //so we need to check stream.active property to be sure that track really ended
-                function checkIfTrackEnded() {
-                    if((track.mediaStreamTrack.muted || track.mediaStreamTrack.readyState == 'ended') && !track.stream.active) {
-                        track.stop();
-                    } else {
-                        setTimeout(checkIfTrackEnded, 1000)
-                    }
-                }
-                checkIfTrackEnded();
+            function destroyTrackHandlers() {
+                trackedListeners.forEach(function (listener) {
+                    listener.target.removeEventListener(listener.event, listener.handler);
+                });
+                trackedListeners.length = 0;
             }
 
-            if(!participant.isLocal && track.kind == 'audio') {
-                remoteStreamEl.autoplay = true;
-                remoteStreamEl.load();
-                remoteStreamEl.playsInline = true;
-                remoteStreamEl.setAttribute('webkit-playsinline', true);
-
-                var speaker = app.localMediaControls.currentAudioOutputDevice();
-                var sinkId = speaker ? speaker.deviceId || options.sinkId : null;
-                if(sinkId != null && typeof remoteStreamEl.sinkId !== 'undefined') {
-                    remoteStreamEl.setSinkId(sinkId)
-                        .then(() => {
-                            log(`createTrackElement: Success, audio output device attached: ${sinkId}`);
-                        })
-                        .catch(error => {
-                            let errorMessage = error;
-                            if (error.name === 'SecurityError') {
-                                errorMessage = `createTrackElement: You need to use HTTPS for selecting audio output device: ${error}`;
-                            }
-                            console.error(errorMessage);
-                        });
-                }               
-            }
-
-            if(participant.isLocal) {
-                remoteStreamEl.setAttribute('webkit-playsinline', true);
-                remoteStreamEl.volume = 0;
-                remoteStreamEl.muted = true;
-                remoteStreamEl.autoplay = true;
-                remoteStreamEl.playsInline = true;
-                if(track.kind == 'video') localParticipant.videoStream = stream;
-                if (track.kind == 'audio') localParticipant.audioStream = stream;
-            }
-
-            var supportableFormats = supportsVideoType(remoteStreamEl);
-            log('createTrackElement: supportsVideoType', supportableFormats)
-            remoteStreamEl.onload = function () {
-                log('createTrackElement: onload', remoteStreamEl)
-            }
-            remoteStreamEl.oncanplay = function (e) {
-                log('createTrackElement: oncanplay ' + track.kind, remoteStreamEl);
-
-                if(track.kind == 'audio') {
-                    log('createTrackElement: dispatch audioTrackLoaded');
-
-                    app.event.dispatch('audioTrackLoaded', {
-                        screen: track.parentScreen,
-                        participant: participant,
-                        trackEl: e.target,
-                        track:track
-                    });
-                }
-
-            }
-            remoteStreamEl.addEventListener('play', function (e) {
+            //handlers shared between the audio and video elements
+            function onElementPlay(e) {
                 track.paused = false;
                 let time = performance.timeOrigin + performance.now();
                 app.event.dispatch('audioTrackPlay', {
                     time: time,
                     participant: participant,
                     trackEl: e.target,
-                    track:track
+                    track: track
                 });
-            })
-            remoteStreamEl.addEventListener('pause', function (e) {
+            }
+            function onElementPause(e) {
                 track.paused = true;
                 let time = performance.timeOrigin + performance.now();
                 app.event.dispatch('audioTrackPlay', {
                     time: time,
                     participant: participant,
                     trackEl: e.target,
-                    track:track
+                    track: track
                 });
-            })
-            remoteStreamEl.addEventListener('ended', function (e) {
+            }
+            function onElementEnded(e) {
                 log('createTrackElement: media ended');
                 track.stop();
                 app.event.dispatch('trackMuted', {
                     screen: track.parentScreen,
                     trackEl: e.target,
-                    track:track,
-                    participant:participant
+                    track: track,
+                    participant: participant
                 });
-            })
-            remoteStreamEl.onloadedmetadata = function () {
-                log('createTrackElement: onloadedmetadata', remoteStreamEl)
             }
-            if(track.kind == 'video') {
-                log('createTrackElement: add video track events');
-                log('createTrackElement: video size', remoteStreamEl.videoWidth, remoteStreamEl.videoHeight);
+            function onMediaStreamTrackMute(e) {
+                log('mediaStreamTrack muted', track);
+                log('mediaStreamTrack muted 2', track.mediaStreamTrack.enabled, track.mediaStreamTrack.readyState, track.mediaStreamTrack.muted);
+                app.event.dispatch('trackMuted', {
+                    screen: track.parentScreen,
+                    trackEl: e.target,
+                    track: track,
+                    participant: participant
+                });
+            }
+            function onMediaStreamTrackUnmute(e) {
+                log('mediaStreamTrack unmuted 0', track);
+                track.play();
+                app.event.dispatch('trackUnmuted', {
+                    screen: track.parentScreen,
+                    trackEl: e.target,
+                    track: track,
+                    participant: participant
+                });
+            }
 
-                remoteStreamEl.addEventListener('loadedmetadata', function (e) {
+            function createAudioElement(track, participant) {
+                log('createTrackElement: audio stream exists');
+                log('createTrackElement: audio stream exists: el exists');
+                let remoteStreamEl, stream;
+
+                log('createTrackElement: stream does not exist');
+
+                remoteStreamEl = document.createElement(track.kind);
+
+                try {
+                    if (options.useCordovaPlugins && typeof cordova != "undefined" && _isiOS && participant.isLocal && (participant.audioStream != null || participant.videoStream != null)) {
+                        stream = participant.audioStream
+                    } else {
+                        stream = new MediaStream();
+                    }
+                } catch (e) {
+                    console.error(e.name + ': ' + e.message)
+                }
+
+                stream.addTrack(track.mediaStreamTrack);
+
+                try {
+                    remoteStreamEl.srcObject = stream;
+                } catch (e) {
+                    console.error(e.name + ': ' + e.message)
+                }
+                track.stream = stream;
+
+                remoteStreamEl.controls = false;
+                remoteStreamEl.disablepictureinpicture = false;
+
+                if (!participant.isLocal) {
+                    remoteStreamEl.autoplay = true;
+                    remoteStreamEl.load();
+                    remoteStreamEl.playsInline = true;
+                    remoteStreamEl.setAttribute('webkit-playsinline', true);
+
+                    var speaker = app.localMediaControls.currentAudioOutputDevice();
+                    var sinkId = speaker ? speaker.deviceId || options.sinkId : null;
+                    if (sinkId != null && typeof remoteStreamEl.sinkId !== 'undefined') {
+                        remoteStreamEl.setSinkId(sinkId)
+                            .then(() => {
+                                log(`createTrackElement: Success, audio output device attached: ${sinkId}`);
+                            })
+                            .catch(error => {
+                                let errorMessage = error;
+                                if (error.name === 'SecurityError') {
+                                    errorMessage = `createTrackElement: You need to use HTTPS for selecting audio output device: ${error}`;
+                                }
+                                console.error(errorMessage);
+                            });
+                    }
+                }
+
+                if (participant.isLocal) {
+                    remoteStreamEl.setAttribute('webkit-playsinline', true);
+                    remoteStreamEl.volume = 0;
+                    remoteStreamEl.muted = true;
+                    remoteStreamEl.autoplay = true;
+                    remoteStreamEl.playsInline = true;
+                    localParticipant.audioStream = stream;
+                }
+
+                on(remoteStreamEl, 'canplay', function (e) {
+                    log('createTrackElement: oncanplay ' + track.kind, remoteStreamEl);
+                    log('createTrackElement: dispatch audioTrackLoaded');
+                    app.event.dispatch('audioTrackLoaded', {
+                        screen: track.parentScreen,
+                        participant: participant,
+                        trackEl: e.target,
+                        track: track
+                    });
+                });
+
+                on(remoteStreamEl, 'play', onElementPlay);
+                on(remoteStreamEl, 'pause', onElementPause);
+                on(remoteStreamEl, 'ended', onElementEnded);
+
+                on(track.mediaStreamTrack, 'mute', onMediaStreamTrackMute);
+                on(track.mediaStreamTrack, 'unmute', onMediaStreamTrackUnmute);
+
+                on(track.mediaStreamTrack, 'ended', function (e) {
+                    log('mediaStreamTrack ended', e, track);
+                    app.event.dispatch('trackMuted', {
+                        screen: track.parentScreen,
+                        trackEl: e.target,
+                        track: track,
+                        participant: participant
+                    });
+                    if (e.constructor.name == 'Event') {
+                        track.remove();
+                    }
+                });
+
+                track.destroyTrackHandlers = destroyTrackHandlers;
+                return remoteStreamEl;
+            }
+
+            function createVideoElement(track, participant) {
+                let remoteStreamEl, stream;
+                if (track.stream != null) {
+                    try {
+                        log('createTrackElement: video: stream exists');
+                        remoteStreamEl = document.createElement(track.kind);
+                        remoteStreamEl.srcObject = stream = track.stream;
+                    } catch (e) {
+                        console.error(e.name + ': ' + e.message)
+                    }
+
+                } else {
+                    log('createTrackElement: stream does not exist');
+
+                    remoteStreamEl = document.createElement(track.kind);
+
+                    try {
+                        if (options.useCordovaPlugins && typeof cordova != "undefined" && _isiOS && participant.isLocal && (participant.audioStream != null || participant.videoStream != null)) {
+
+                            stream = track.kind == 'audio' ? participant.audioStream : participant.videoStream
+                        } else {
+                            stream = new MediaStream();
+                        }
+                    } catch (e) {
+                        console.error(e.name + ': ' + e.message)
+                    }
+
+
+                    stream.addTrack(track.mediaStreamTrack);
+
+                    try {
+                        remoteStreamEl.srcObject = stream;
+                    } catch (e) {
+                        console.error(e.name + ': ' + e.message)
+                    }
+                    track.stream = stream;
+                }
+
+                remoteStreamEl.controls = false;
+                remoteStreamEl.disablepictureinpicture = false;
+                if (!participant.isLocal && track.kind == 'video') {
+                    remoteStreamEl.muted = true;
+                    remoteStreamEl.autoplay = true;
+                    remoteStreamEl.playsInline = true;
+                    remoteStreamEl.setAttribute('webkit-playsinline', true);
+
+                    remoteStreamEl.setAttributeNode(document.createAttribute('webkit-playsinline'));
+                    remoteStreamEl.setAttributeNode(document.createAttribute('autoplay'));
+                    remoteStreamEl.setAttributeNode(document.createAttribute('playsInline'));
+                    remoteStreamEl.setAttributeNode(document.createAttribute('muted'));
+                    //remoteStreamEl.load();
+
+                    //for some reason, when remote video track is removed from peer connection, it has still readyState="live" on receiver's side (should be "ended").
+                    //but if to check parent MediaStream of this track, it will become stream.active=false after few seconds
+                    //so we need to check stream.active property to be sure that track really ended
+                    function checkIfTrackEnded() {
+                        if ((track.mediaStreamTrack.muted || track.mediaStreamTrack.readyState == 'ended') && !track.stream.active) {
+                            track.stop();
+                        } else {
+                            setTimeout(checkIfTrackEnded, 1000)
+                        }
+                    }
+                    checkIfTrackEnded();
+                }
+
+                if (participant.isLocal) {
+                    remoteStreamEl.setAttribute('webkit-playsinline', true);
+                    remoteStreamEl.volume = 0;
+                    remoteStreamEl.muted = true;
+                    remoteStreamEl.autoplay = true;
+                    remoteStreamEl.playsInline = true;
+                    if (track.kind == 'video') localParticipant.videoStream = stream;
+                    if (track.kind == 'audio') localParticipant.audioStream = stream;
+                }
+
+                var supportableFormats = supportsVideoType(remoteStreamEl);
+                log('createTrackElement: supportsVideoType', supportableFormats)
+                remoteStreamEl.onload = function () {
+                    log('createTrackElement: onload', remoteStreamEl)
+                }
+                on(remoteStreamEl, 'play', onElementPlay);
+                on(remoteStreamEl, 'pause', onElementPause);
+                on(remoteStreamEl, 'ended', onElementEnded);
+
+                on(remoteStreamEl, 'loadedmetadata', function (e) {
                     log('createTrackElement: loadedmetadata: return check 1', track);
-                    if(track.mediaStreamTrack.readyState == 'ended' || (e.target.videoWidth == 0 && e.target.videoHeight == 0)) return;
+                    if (track.mediaStreamTrack.readyState == 'ended' || (e.target.videoWidth == 0 && e.target.videoHeight == 0)) return;
                     log('createTrackElement: loadedmetadata: return check 2', track);
                     track.metadataLoaded = true;
                     track.active = true;
@@ -1300,67 +1429,33 @@ Q.Media.WebRTCRoomClient = function app(options){
                         trackEl: e.target
                     });
                 });
+
+                on(track.mediaStreamTrack, 'mute', onMediaStreamTrackMute);
+                on(track.mediaStreamTrack, 'unmute', onMediaStreamTrackUnmute);
+
+                on(track.mediaStreamTrack, 'ended', function (e) {
+                    log('mediaStreamTrack ended', e, track);
+                    app.event.dispatch('trackMuted', {
+                        screen: track.parentScreen,
+                        trackEl: e.target,
+                        track: track,
+                        participant: participant
+                    });
+                    if (e.constructor.name == 'Event') {
+                        log('mediaStreamTrack ended: disable', e, track);
+                        if (participant.isLocal) app.localMediaControls.disableVideo([track]);
+                    }
+                });
+
+                track.destroyTrackHandlers = destroyTrackHandlers;
+                return remoteStreamEl;
             }
 
-            track.mediaStreamTrack.addEventListener('mute', function(e){
-                log('mediaStreamTrack muted', track);
-                log('mediaStreamTrack muted 2', track.mediaStreamTrack.enabled, track.mediaStreamTrack.readyState, track.mediaStreamTrack.muted);
-                if(participant.RTCPeerConnection){
-                    var receivers = participant.RTCPeerConnection.getReceivers();
-                    log('mediaStreamTrack receivers', receivers);
-
-                }
-                app.event.dispatch('trackMuted', {
-                    screen: track.parentScreen,
-                    trackEl: e.target,
-                    track:track,
-                    participant:participant
-                });
-            });
-
-            track.mediaStreamTrack.addEventListener('unmute', function(e){
-                log('mediaStreamTrack unmuted 0', track);
-                track.play();
-                app.event.dispatch('trackUnmuted', {
-                    screen: track.parentScreen,
-                    trackEl: e.target,
-                    track:track,
-                    participant:participant
-                });
-            });
-
-            track.mediaStreamTrack.addEventListener('ended', function(e){
-                log('mediaStreamTrack ended', e, track);
-                app.event.dispatch('trackMuted', {
-                    screen: track.parentScreen,
-                    trackEl: e.target,
-                    track:track,
-                    participant:participant
-                });
-                if (e.constructor.name == 'Event' && track.kind == 'video') {
-                    log('mediaStreamTrack ended: disable', e, track);
-                    if(participant.isLocal) app.localMediaControls.disableVideo([track]);
-                } else if (e.constructor.name == 'Event' && track.kind == 'audio') {
-                    track.remove();
-                }
-
-            });
-            
-            /* function fixVideoSizeOnIOS() {
-                if(document.body.contains(remoteStreamEl)) {
-                    remoteStreamEl.style.display = 'block';
-                    setTimeout(function () {
-                        remoteStreamEl.style.display = '';
-                    }, 100);
-                }
-                
-                setTimeout(function () {
-                    fixVideoSizeOnIOS();
-                }, 1000);
+            if(track.kind == 'audio') {
+                return createAudioElement(track, participant);
+            } else if(track.kind == 'video') {
+                return createVideoElement(track, participant);    
             }
-            fixVideoSizeOnIOS(); */
-
-            return remoteStreamEl;
         }
 
         function createCanvasElement(track) {
@@ -2119,6 +2214,7 @@ Q.Media.WebRTCRoomClient = function app(options){
 
         function startShareScreen(params, successCallback, failureCallback) {
             app.signalingDispatcher.sendDataTrackMessage("remoteScreensharingStarting");
+            app.event.dispatch('localScreensharingStarting', { participant: localParticipant });
 
             if(_isMobile && typeof cordova != 'undefined') {
                 cordova.plugins.sharescreen.startScreenShare(function(e){
@@ -2258,6 +2354,7 @@ Q.Media.WebRTCRoomClient = function app(options){
                 app.event.dispatch('screensharingStopped', { participant: localParticipant });
                 app.signalingDispatcher.sendDataTrackMessage("remoteScreensharingStopped");
             } else {
+                app.event.dispatch('localScreensharingFailed', { participant: localParticipant });
                 app.signalingDispatcher.sendDataTrackMessage("remoteScreensharingFailed");
             }
             
@@ -2362,7 +2459,7 @@ Q.Media.WebRTCRoomClient = function app(options){
          * @param {Object} [data.content] Message data
          * @param {Object} [participant] Participant who sent the message
          */
-        function processDataTrackMessage(data, participant) {
+        async function processDataTrackMessage(data, participant) {
             data = JSON.parse(data);
             if(data.type == 'remoteScreensharingStarting' || data.type == 'remoteScreensharingStarted' || data.type == 'remoteScreensharingFailed' || data.type == 'afterCamerasToggle') {
                 log('processDataTrackMessage', data.type)
@@ -2395,7 +2492,7 @@ Q.Media.WebRTCRoomClient = function app(options){
                     }
                     participantConnected(participant);
                     if(participant.RTCPeerConnection == null) {
-                        participant.RTCPeerConnection = socketParticipantConnected().initPeerConnection(participant);
+                        participant.RTCPeerConnection = await socketParticipantConnected().initPeerConnection(participant);
                     }
                     participant.latestOnlineTime = performance.now();
                 } else {
@@ -2545,17 +2642,18 @@ Q.Media.WebRTCRoomClient = function app(options){
             log("participantDisconnected: is online - " + participant.online);
             if(participant.online == false) return;
 
-            for(let i in participant.tracks) {
-                participant.tracks[i].stop();
+            participant.online = false;
+            
+            for(let i = participant.tracks.length - 1; i >= 0; i--) {
+                participant.tracks[i].events.destroy();
+                participant.tracks[i].remove();
             }
 
-            participant.online = false;
             if(participant.fbLiveStreamingActive) {
                 app.event.dispatch('liveStreamingEnded', participant);
             }
 
             app.event.dispatch('participantDisconnected', participant);
-
         }
 
         function gotIceCandidate(event, existingParticipant){
@@ -3460,7 +3558,7 @@ Q.Media.WebRTCRoomClient = function app(options){
                 return newPeerConnection;
             }
 
-            function init(participantData) {
+            async function initPeerConnection(participantData) {
                 var senderParticipant = roomParticipants.filter(function (existingParticipant) {
                     return (existingParticipant.sid == participantData.fromSid || (participantData.oldSids && participantData.oldSids.indexOf(existingParticipant.sid) != -1)) && existingParticipant.RTCPeerConnection;
                 })[0];
@@ -3470,12 +3568,13 @@ Q.Media.WebRTCRoomClient = function app(options){
                 if((senderParticipant == null && senderParticipant != localParticipant) || (senderParticipant != null && senderParticipant.online == false)) {
                     log('socketParticipantConnected: newParticipant', senderParticipant == null);
                     if(!senderParticipant) {
-                        var newParticipant = senderParticipant = new RemoteParticipant();
+                        var newParticipant = senderParticipant = await RemoteParticipant.create({
+                            sid: participantData.sid || participantData.fromSid,
+                            identity: participantData.username,
+                            localInfo: participantData.info,
+                            access: participantData.access
+                        });
                         newParticipant.iosrtc = true;
-                        newParticipant.sid = participantData.sid || participantData.fromSid;
-                        newParticipant.identity = participantData.username;
-                        newParticipant.localInfo = participantData.info;
-                        newParticipant.access = participantData.access;
                         participantConnected(newParticipant);
                     }
 
@@ -3501,6 +3600,8 @@ Q.Media.WebRTCRoomClient = function app(options){
                     senderParticipant.sid = participantData.sid || participantData.fromSid;
                     senderParticipant.negotiate();
                 }
+
+                return senderParticipant.RTCPeerConnection;
             }
 
             function initFromThatSide(participant) {
@@ -3513,7 +3614,7 @@ Q.Media.WebRTCRoomClient = function app(options){
             }
 
             return {
-                initPeerConnection: init
+                initPeerConnection: initPeerConnection
             }
         }
 
@@ -4111,7 +4212,7 @@ Q.Media.WebRTCRoomClient = function app(options){
 
             }
 
-            function process(message) {
+            async function processOffer(message) {
                 log('offerReceived app.id', app.id);
                 log('offerReceived fromSid', message.fromSid);
                 log('offerReceived resetConnection', message.resetConnection);
@@ -4155,12 +4256,13 @@ Q.Media.WebRTCRoomClient = function app(options){
 
                 if(senderParticipant == null && senderParticipant != localParticipant) {
                     log('offerReceived participantConnected', senderParticipant);
-                    senderParticipant = new RemoteParticipant();
-                    senderParticipant.sid = message.fromSid;
-                    senderParticipant.identity = message.name;
-                    senderParticipant.localInfo = message.info;
-                    senderParticipant.access = message.access;
-                    senderParticipant.connection = message.connection != null ? message.connection : null;
+                    senderParticipant = await RemoteParticipant.create({
+                        sid: message.fromSid,
+                        identity: message.name,
+                        localInfo: message.info,
+                        access: message.access,
+                        connection: message.connection != null ? message.connection : null
+                    });
                     participantConnected(senderParticipant);
                 } else if(senderParticipant != null && /*senderParticipant.online == false &&*/ message.resetConnection == true) {
                     log('offerReceived participantConnected: reset connection', senderParticipant);
@@ -4302,7 +4404,7 @@ Q.Media.WebRTCRoomClient = function app(options){
             }
 
             return {
-                processOffer: process
+                processOffer: processOffer
             }
         }
 
@@ -6529,7 +6631,7 @@ Q.Media.WebRTCRoomClient = function app(options){
             app.views.updateOrientation();
         } else app.views.isMobile(false);
 
-        function onConnect() {
+        async function onConnect() {
             log('initWithNodeJs: connected', socket);
 
             app.event.dispatch('connected');
@@ -6557,12 +6659,11 @@ Q.Media.WebRTCRoomClient = function app(options){
             log('initWithNodeJs: socket: localParticipant', localParticipant, oldLocalParticipant);
             if(localParticipant == null && oldLocalParticipant == null) {
                 log('initWithNodeJs: socket: if1');
-                localParticipant = new LocalParticipant();
-                localParticipant.sid = socket.id;
-                localParticipant.identity = options.username;
-                localParticipant.isLocal = true;
-                localParticipant.online = true;
-                localParticipant.connectedTime = Date.now();
+                localParticipant = await LocalParticipant.create({
+                    sid: socket.id,
+                    identity: options.username,
+                    online: true
+                });
                 roomParticipants.push(localParticipant);
             } else if(oldLocalParticipant != null) {
                 log('initWithNodeJs: switchRoom');
