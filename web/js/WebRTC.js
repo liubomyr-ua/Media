@@ -6343,6 +6343,20 @@
                 switchScreensMode('fullScreen', screenForScreensharing, false);
                 screensRendering.updateLayout();
             }
+
+            function onScreensharingStarted(e) {                
+                if(e.participant.screensByPorpose.screensharingScreen.videoTrack) e.participant.screensByPorpose.screensharingScreen.videoTrack.pendingScreensharing = false;
+                e.participant.localMediaControlsState.pendingScreensharing = false;
+
+                screensRendering.updateScreenAccordingToContent(e.participant);
+                let screensharingScreen = e.participant.screens.filter(function (scrn) {
+                    return scrn.screensharing == true;
+                })[0];
+                if(!screensharingScreen) return
+             
+                screensRendering.switchScreensMode('fullScreen', screensharingScreen);
+            }
+            
             function onScreensharingFailed(e) {                
                 e.participant.screensByPorpose.screensharingScreen.screensharing = false;
                 e.participant.localMediaControlsState.pendingScreensharing = false;
@@ -6423,6 +6437,7 @@
                 addScreenToCommonList:addScreenToCommonList,
                 onVideoTrackLoaded:onVideoTrackLoaded,
                 onScreensharingStarting:onScreensharingStarting,
+                onScreensharingStarted:onScreensharingStarted,
                 onScreensharingFailed:onScreensharingFailed,
                 onSomeonesCameraEnabled:onSomeonesCameraEnabled,
                 onSomeonesMicEnabled:onSomeonesMicEnabled,
@@ -6861,16 +6876,7 @@
 
             webrtcSignalingLib.event.on('remoteScreensharingStarted', function (e) {
                 log('screen sharing is started', e)
-                if(e.participant.screensByPorpose.screensharingScreen.videoTrack) e.participant.screensByPorpose.screensharingScreen.videoTrack.pendingScreensharing = false;
-                e.participant.localMediaControlsState.pendingScreensharing = false;
-
-                screensRendering.updateScreenAccordingToContent(e.participant);
-                let screensharingScreen = e.participant.screens.filter(function (scrn) {
-                    return scrn.screensharing == true;
-                })[0];
-                if(!screensharingScreen) return
-             
-                screensRendering.switchScreensMode('fullScreen', screensharingScreen);
+                screensRendering.onScreensharingStarted(e);
             });
 
             webrtcSignalingLib.event.on('afterCamerasToggle', function (e) {
@@ -6887,7 +6893,7 @@
             });
             webrtcSignalingLib.event.on('screensharingStarted', function (e) {
                 log('screen sharing started', e)
-                
+                screensRendering.onScreensharingStarted(e);
             });
             webrtcSignalingLib.event.on('remoteScreensharingFailed', function (e) {
                 log('screen sharing failed')
