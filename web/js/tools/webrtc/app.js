@@ -773,6 +773,8 @@ Q.Media.WebRTCRoomClient = function app(options){
                 this.destroyTrackHandlers();
             }
 
+            this.destroyCheckIfMediaArriving();
+
             this.stop()
 
             if(this.parentScreen != null) {
@@ -813,6 +815,29 @@ Q.Media.WebRTCRoomClient = function app(options){
         this.isReceivingMedia = async function (checkDuration = 1000) {
             if (!thisInstance.transceiverInfo) return Promise.resolve(false);
             return await app.signalingDispatcher.isReceivingMedia(thisInstance.transceiverInfo, checkDuration);
+        }
+        this._checkMediaArrivingTimeout = null;
+        this.checkIfMediaArriving = function () {
+            var track = thisInstance;
+            async function trackMediaData() {
+                //log('isReceivingMedia START', track.transceiverInfo.type);
+                let receivingMedia = await track.isReceivingMedia();
+                //log('isReceivingMedia RESULT (' + track.transceiverInfo.type + ')', receivingMedia);
+                //log('isReceivingMedia RESULT 2', track.metadataLoaded);
+                //log('isReceivingMedia RESULT before', track.active);
+                track.active = receivingMedia;
+                //log('isReceivingMedia RESULT after', track.active);
+                if (track.participant.online) {
+                    track._checkMediaArrivingTimeout = setTimeout(trackMediaData, 5000);
+                }
+            }
+            this._checkMediaArrivingTimeout = setTimeout(trackMediaData, 0);
+        }
+        this.destroyCheckIfMediaArriving = function () {
+            if (this._checkMediaArrivingTimeout != null) {
+                clearTimeout(this._checkMediaArrivingTimeout);
+                this._checkMediaArrivingTimeout = null;
+            }
         }
         Object.defineProperty(this, 'active', {
             get: function () {
@@ -965,18 +990,7 @@ Q.Media.WebRTCRoomClient = function app(options){
                 track.play();
 
                 if (!participant.isLocal) {
-                    async function trackMediaData() {
-                        //log('isReceivingMedia START', track.transceiverInfo.type);
-                        let receivingMedia = await track.isReceivingMedia();
-                        //log('isReceivingMedia RESULT (' + track.transceiverInfo.type + ')', receivingMedia);
-                        //log('isReceivingMedia RESULT 2', track.metadataLoaded);
-                        //log('isReceivingMedia RESULT before', track.active);
-                        track.active = receivingMedia;
-                        //log('isReceivingMedia RESULT after', track.active);
-                        if (track.participant.online) setTimeout(trackMediaData, 5000)
-                         
-                    }
-                    requestAnimationFrame(trackMediaData);
+                    track.checkIfMediaArriving();
                 }
 
                
