@@ -2641,6 +2641,7 @@
                             if (typeof options.src == 'string') {
                                 var img = new Image();
                                 img.src = options.src;
+                                img.className = 'Q_no_lazyload';
                                 img.onload = function () {
                                     tool.canvasComposer.videoComposer.addSource({
                                         sourceType: 'imageOverlay',
@@ -2656,6 +2657,7 @@
                                 function loadImage(fileReader) {
                                     var img = new Image();
                                     img.src = fileReader.result;
+                                    img.className = 'Q_no_lazyload';
                                     img.onload = function () {
                                         tool.canvasComposer.videoComposer.addSource({
                                             sourceType: 'imageOverlay',
@@ -2683,6 +2685,7 @@
                             if (typeof e == 'string') {
                                 var img = new Image();
                                 img.src = e;
+                                img.className = 'Q_no_lazyload';
                                 img.onload = function () {
                                     tool.canvasComposer.videoComposer.addSource({
                                         sourceType: 'imageBackground',
@@ -2696,6 +2699,7 @@
                                 function loadImage(fileReader) {
                                     var img = new Image();
                                     img.src = fileReader.result;
+                                    img.className = 'Q_no_lazyload';
                                     img.onload = function () {
                                         tool.canvasComposer.videoComposer.addSource({
                                             sourceType: 'img',
@@ -2749,6 +2753,7 @@
 
                             var img = new Image();
                             img.src = e;
+                            img.className = 'Q_no_lazyload';
                             img.onload = function () {
                                 tool.canvasComposer.videoComposer.addSource({
                                     sourceType: 'image',
@@ -2763,6 +2768,7 @@
                             function loadImage(fileReader) {
                                 var img = new Image();
                                 img.src = fileReader.result;
+                                img.className = 'Q_no_lazyload';
                                 img.onload = function () {
                                     tool.canvasComposer.videoComposer.addSource({
                                         sourceType: 'image',

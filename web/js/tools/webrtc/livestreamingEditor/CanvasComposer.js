@@ -693,6 +693,7 @@ Q.Media.WebRTC.livestreaming.CanvasComposer = function (tool) {
                     let emojiIcon = emoji[i];
                     // Step 4: Create a new image element
                     let img = new Image();
+                    img.className = 'Q_no_lazyload';
     
                     // Step 5: Once the image is loaded, draw it on the canvas
                     img.onload = function () {

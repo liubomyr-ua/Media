@@ -481,12 +481,14 @@ Q.Media.WebRTCRoomClient = function app(options){
                     if (src != null) {
                         var avatarImg = new Image();
                         avatarImg.src = src;
+                        avatarImg.className = 'Q_no_lazyload';
                         participant.avatar = { 
                             src: src, 
                             image: avatarImg, 
                             getImg: function() {
                                 var avatarImg = new Image();
                                 avatarImg.src = participant.avatar.src;
+                                avatarImg.className = 'Q_no_lazyload';
                                 avatarImg.setAttribute('draggable', false);
 
                                 return avatarImg;

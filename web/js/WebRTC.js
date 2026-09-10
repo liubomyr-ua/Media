@@ -7710,7 +7710,7 @@
                 //if(_options.roomPublisherId == null) _options.roomPublisherId = Q.Users.loggedInUser.id;
 
                 var roomsMedia = document.createElement('DIV');
-                roomsMedia.className = 'Media_webrtc_room-media Q_floatAboveDocument';
+                roomsMedia.className = 'Media_webrtc_room-media Q_floatAboveDocument Q_no_lazyload';
                 if(_options.margins != null) {
                     var totalHeight = 0;
                     var totalWidth = 0;
