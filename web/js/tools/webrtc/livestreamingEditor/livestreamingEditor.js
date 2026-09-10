@@ -1237,7 +1237,7 @@
 
                             sourceInstance.sourceInstance.audioSource.active = true;
                             if(this._sourceInstance.sourceType == 'webrtc' && this._sourceInstance.participant.isLocal) {
-                                tool.webrtcSignalingLib.localMediaControls.enableAudio();
+                                tool.webrtcSignalingLib.localMediaControls.enableAudio({ triggeredByUserAction: true });
                             } else {
                                 tool.canvasComposer.audioComposer.unmuteSource(this._sourceInstance, false);
                                 this.switchAudioActivenessIcon(true);
@@ -1464,7 +1464,7 @@
                             this._sourceInstance.active = true;
                             if(this._sourceInstance.sourceType == 'webrtcaudio' && this._sourceInstance.participant.isLocal) {
                                 log('mute turn mic on')
-                                tool.webrtcSignalingLib.localMediaControls.enableAudio();
+                                tool.webrtcSignalingLib.localMediaControls.enableAudio({ triggeredByUserAction: true });
                             } else {
                                 tool.canvasComposer.audioComposer.unmuteSource(this._sourceInstance, this._sourceInstance.sourceType == 'audio' ? true : false);
                                 this.switchAudioActivenessIcon(true);

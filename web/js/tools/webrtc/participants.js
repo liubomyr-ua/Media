@@ -404,7 +404,7 @@
                                     tool.webrtcSignalingLib.localMediaControls.disableAudio();
                                 } else {
                                     listItem.audioBtnEl.innerHTML = _controlsToolIcons.microphoneTransparent;
-                                    tool.webrtcSignalingLib.localMediaControls.enableAudio();
+                                    tool.webrtcSignalingLib.localMediaControls.enableAudioTracks({ triggeredByUserAction: true });
                                 }
                                 tool.state.controlsTool.updateControlBar();
 
