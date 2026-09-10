@@ -2301,7 +2301,7 @@
                     //addScreenToCommonList(trackParentScreen);
                     log('newTrackAdded video', track, participant.screens.length, participant.isLocal);
                     updateScreenAccordingToContent(participant);
-                } else if(!track.screensharing) {
+                } else if(track.purpose == 'micAudio') {
                     if(participant.voiceMeterTools && Object.keys(participant.voiceMeterTools) != 0) {
                         log('newTrackAdded else if1');
 
