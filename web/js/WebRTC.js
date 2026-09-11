@@ -7077,175 +7077,6 @@
         }());
 
         /**
-         * Show dialog with insturctions in case when it's impossible to access microphone or camera.
-         * @method showInstructionsDialog
-         * @param {String} [kind] Name of device that is not accessible.
-         */
-        function showInstructionsDialog(kind) {
-            var instructionsPermissionDialog = document.createElement('DIV');
-            instructionsPermissionDialog.className = 'Media_webrtc_devices_dialog_inner';
-            var dialogList = document.createElement('OL');
-            dialogList.className = 'Media_webrtc_instructions_dialog';
-
-            if(Q.info.platform === 'ios') {
-                dialogList.innerHTML = `<div>` + text.webrtc.webIosInstructionsDialog.permissionDenied.interpolate({kind: kind}) + `</div>`;
-                //Q.getObject("webrtc.allow." + titleText, text)
-            } else {
-                dialogList.innerHTML = `<div>` + text.webrtc.webInstructionsDialog.permissionDenied.interpolate({kind: kind}) + `</div>
-									<li>` + Q.getObject("webrtc.webInstructionsDialog.point1", text) + `</li>
-									<li>` + text.webrtc.webInstructionsDialog.point2.interpolate({hostname: location.hostname}) + `</li>`;
-            }
-
-            instructionsPermissionDialog.appendChild(dialogList);
-            Q.Dialogs.push({
-                title: Q.getObject("webrtc.webInstructionsDialog.dialogTitle", text),
-                className: 'Media_webrtc_devices_dialog',
-                content: instructionsPermissionDialog,
-                apply: true
-            });
-        }
-
-        /**
-         * Prepare media tracks while user are joining the room and publish them after user is joined the room.
-         * @method getMediaStream
-         */
-        function getMediaStream(constrains) {
-            log('getMediaStream: video = ', constrains)
-            if(Q.info.isCordova && Q.info.platform === 'ios' && _options.useCordovaPlugins) {
-                return new Promise(function(resolve, reject) {
-
-                    cordova.plugins.iosrtc.enumerateDevices().then(function(mediaDevicesList) {
-                        var mediaDevices = mediaDevicesList;
-
-                        var videoDevices = 0;
-                        var audioDevices = 0;
-                        for (var i in mediaDevices) {
-                            if (mediaDevices[i].kind.indexOf('video') != -1) {
-                                videoDevices++;
-                            } else if (mediaDevices[i].kind.indexOf('audio') != -1) {
-                                audioDevices++;
-                            }
-                        }
-
-                        var showInstructionsDialogIos = function(kind) {
-                            var instructionsPermissionDialog = document.createElement('DIV');
-                            instructionsPermissionDialog.className = 'Media_webrtc_devices_dialog_inner';
-                            var dialogList = document.createElement('OL');
-                            dialogList.className = 'Media_webrtc_instructions_dialog';
-                            dialogList.innerHTML = `<div>` + text.webrtc.iosInstructionsDialog.permissionDenied.interpolate({kind: kind}) + `</div>
-									<li>` + Q.getObject("webrtc.iosInstructionsDialog.point1", text) + `</li>
-									<li>` + Q.getObject("webrtc.iosInstructionsDialog.point2", text) + `</li>
-									<li>` + text.webrtc.iosInstructionsDialog.point3.interpolate({kind: kind}) + `</li>
-									<li>` + text.webrtc.iosInstructionsDialog.point4.interpolate({communityId: Q.Users.communityId}) + `</li>`;
-                            instructionsPermissionDialog.appendChild(dialogList);
-                            Q.Dialogs.push({
-                                title: Q.getObject("webrtc.iosInstructionsDialog.dialogTitle", text),
-                                className: 'Media_webrtc_devices_dialog',
-                                content: instructionsPermissionDialog,
-                                apply: true
-                            });
-                        }
-
-                        if(constrains.video && videoDevices != 0 && constrains.audio && audioDevices != 0) {
-
-                            cordova.plugins.iosrtc.getUserMedia( { video: true, audio: false } )
-                                .then(function (videoStream) {
-                                    log('requestVideoStream: got stream');
-                                    cordova.plugins.iosrtc.getUserMedia( { video: false, audio: true } )
-                                        .then(function (audioStream) {
-                                            log('requestAudioStream: got stream');
-                                            resolve([videoStream, audioStream]);
-                                        })
-                                        .catch(function (err) {
-                                            showInstructionsDialogIos('Microphone');
-                                        });
-                                })
-                                .catch(function (err) {
-                                    showInstructionsDialogIos('Camera');
-                                });
-
-                        } else if(constrains.video && videoDevices != 0) {
-
-                            cordova.plugins.iosrtc.getUserMedia( { video: true, audio: false } )
-                                .then(function (videoStream) {
-                                    log('requestVideoStream: got stream');
-                                    resolve([videoStream]);
-                                })
-                                .catch(function (err) {
-                                    showInstructionsDialogIos('Camera');
-                                });
-                        } else if(constrains.audio && audioDevices != 0) {
-
-                            cordova.plugins.iosrtc.getUserMedia( { video: false, audio: true } )
-                                .then(function (audioStream) {
-                                    log('requestVideoStream: got stream');
-
-                                    resolve([audioStream]);
-                                })
-                                .catch(function (err) {
-                                    showInstructionsDialogIos('Microphone');
-                                });
-                        }
-
-                    }).catch(function (err) {
-                        reject(err);
-                    });
-
-                });
-            }
-
-            return new Promise(function(resolve, reject) {
-                log('getMediaStream: before enumerate');
-
-                navigator.mediaDevices.enumerateDevices().then(function (mediaDevices) {
-                    var videoDevices = 0;
-                    var audioDevices = 0;
-                    for(var i in mediaDevices) {
-                        if (mediaDevices[i].kind === 'videoinput' || mediaDevices[i].kind === 'video') {
-                            videoDevices++;
-                        } else if (mediaDevices[i].kind === 'audioinput' || mediaDevices[i].kind === 'audio') {
-                            audioDevices++;
-                        }
-                    }
-
-                    log('getMediaStream: before getUserMedia', constrains);
-                    //if(!Q.info.isMobile && !Q.info.isTablet && (!constrains.video || videoDevices == 0) && (!constrains.audio || audioDevices == 0)) return;
-
-                    navigator.mediaDevices.getUserMedia({video:videoDevices != 0 ? constrains.video : false, audio:audioDevices != 0 ? constrains.audio : false})
-                        .then(function (stream) {
-                            log('getMediaStream: getUserMedia: got stream');
-
-                            resolve([stream]);
-                        }).catch(function(err) {
-                            reject(err);
-                        });
-                }).catch(function (e) {
-                    reject(e);
-                });
-            });
-
-        }
-
-        //tries to get the stream in HD (1280x720) first, and falls back to whatever resolution
-        //the browser picks if the HD request fails (e.g. camera doesn't support that exact resolution)
-        function getMediaStreamPreferHD(constrains) {
-            if (!constrains.video) {
-                return getMediaStream(constrains);
-            }
-
-            var hdVideoConstraints = Object.assign(
-                {},
-                constrains.video === true ? {} : constrains.video,
-                { width: { exact: 1280 }, height: { exact: 720 } }
-            );
-
-            return getMediaStream(Object.assign({}, constrains, { video: hdVideoConstraints }))
-                .catch(function () {
-                    return getMediaStream(constrains);
-                });
-        }
-
-        /**
          * Init conference using own node.js server for signalling process.
          * @method initWithStreams
          * @param {Object} [turnCredentials] Creadentials that are needed to use TURN server.
@@ -7559,20 +7390,7 @@
                 initConference();
             } else {
                 log('initWithNodeServer: add app.js');
-                Q.addScript([
-                    '{{Media}}/js/tools/webrtc/IndexedDbAPI.js',
-                    '{{Media}}/js/tools/webrtc/EventSystem.js',
-                    "{{Media}}/js/tools/webrtc/app.js",
-                    "{{Media}}/js/tools/webrtc/HackTimer.js",
-                    "https://accounts.google.com/gsi/client",
-                ], function () {
-                    import(Q.url('{{Media}}/js/tools/webrtc/mediabunny.js')).then((Mediabunny) => {
-                        Media.WebRTC.Mediabunny = Mediabunny;
-                        Media.WebRTC.Mediabunny.registerUnthrottledTimerWorker(Q.url('{{Media}}/js/tools/webrtc/mediabunnyWorker.js'));
-                        //Media.WebRTC.Mediabunny.registerMediaStreamTrackProcessorWorker(Q.url('{{Media}}/js/tools/webrtc/mediaBunnyTrackProcessorWorker.js'));
-                        initConference();
-                    })
-                });
+                initConference();
             }
 
         }
@@ -7621,9 +7439,13 @@
                 return;
             }
             
-            loadStyles().then(function () {
+            loadStyles()
+            .then(function () {
+                return loadScripts();
+            }).then(function () {
                 return loadMediProcessor();
-            }).then(function() {
+            })
+            .then(function() {
                 startConference();
             });
 
@@ -7631,6 +7453,27 @@
                 return new Promise(function (resolve, reject) {
                     Q.addStylesheet('{{Media}}/css/tools/webrtc.css?ts=' + performance.now(), function () {
                         resolve();
+                    });
+                });
+            }
+
+            function loadScripts() {
+                return new Promise(function (resolve, reject) {
+                    Q.addScript([
+                        '{{Media}}/js/tools/webrtc/IndexedDbAPI.js',
+                        '{{Media}}/js/tools/webrtc/EventSystem.js',
+                        '{{Media}}/js/tools/webrtc/WebRTCHelper.js',
+                        "{{Media}}/js/tools/webrtc/app.js",
+                        "{{Media}}/js/tools/webrtc/HackTimer.js",
+                        "https://accounts.google.com/gsi/client",
+                    ], function () {
+                        Q.Media.WebRTCHelper.useCordovaPlugins = _options.useCordovaPlugins;
+                        import(Q.url('{{Media}}/js/tools/webrtc/mediabunny.js')).then((Mediabunny) => {
+                            Media.WebRTC.Mediabunny = Mediabunny;
+                            Media.WebRTC.Mediabunny.registerUnthrottledTimerWorker(Q.url('{{Media}}/js/tools/webrtc/mediabunnyWorker.js'));
+                            //Media.WebRTC.Mediabunny.registerMediaStreamTrackProcessorWorker(Q.url('{{Media}}/js/tools/webrtc/mediaBunnyTrackProcessorWorker.js'));
+                            resolve();
+                        })
                     });
                 });
             }
@@ -8037,17 +7880,17 @@
                     console.log(err);
                     console.error(err.name + ": " + err.message);
                     if (err.name == 'NotAllowedError') {
-                        showInstructionsDialog('camera/microphone');
+                        Q.Media.WebRTCHelper.showInstructionsDialog('camera/microphone');
                     } else if (err.name == 'OverconstrainedError' && !skipOverconstraineFix) {
                         //check if last remembered video device is still available (maybe user disconnected it since last session)
-                        getMediaStream({ video: true, audio: audioConstraints })
+                        Q.Media.WebRTCHelper.getMediaStream({ video: true, audio: audioConstraints })
                             .then(permissionsGrantedCallback) //yes it was video device that triggered error
                             .catch(function (err) {
                                 //check if last remembered audio device is still available (maybe user disconnected it since last session)
-                                getMediaStream({ video: videoConstraints, audio: true })
+                                Q.Media.WebRTCHelper.getMediaStream({ video: videoConstraints, audio: true })
                                     .then(permissionsGrantedCallback) //yes it was audio device that triggered error
                                     .catch(function (err) {
-                                        getMediaStream({ video: true, audio: true })
+                                        Q.Media.WebRTCHelper.getMediaStream({ video: true, audio: true })
                                             .then(permissionsGrantedCallback) //it were both audio and video devices that triggered error
                                             .catch(function (err) {
                                                 onPermissionFailed(err, true)
@@ -8131,33 +7974,33 @@
                         if (startWith.audio && startWith.video && !_options.audioOnlyMode) {
                             requestMicPermission(function () {
                                 requestCameraPermission(function () {
-                                    getMediaStream({ video: true, audio: true }).then(function (streams) {
+                                    Q.Media.WebRTCHelper.getMediaStream({ video: true, audio: true }).then(function (streams) {
                                         permissionsGrantedCallback(streams);
                                     }).catch(function (err) {
                                         console.log(err.name + ": " + err.message);
                                         console.error(err.name + ": " + err.message);
-                                        if (err.name == 'NotAllowedError') showInstructionsDialog('camera/microphone');
+                                        if (err.name == 'NotAllowedError') Q.Media.WebRTCHelper.showInstructionsDialog('camera/microphone');
                                     });
                                 });
                             });
                         } else if (startWith.audio) {
                             requestMicPermission(function () {
-                                getMediaStream({ video: false, audio: true }).then(function (streams) {
+                                Q.Media.WebRTCHelper.getMediaStream({ video: false, audio: true }).then(function (streams) {
                                     permissionsGrantedCallback(streams);
                                 }).catch(function (err) {
                                     console.log(err.name + ": " + err.message);
                                     console.error(err.name + ": " + err.message);
-                                    if (err.name == 'NotAllowedError') showInstructionsDialog('camera/microphone');
+                                    if (err.name == 'NotAllowedError') Q.Media.WebRTCHelper.showInstructionsDialog('camera/microphone');
                                 });
                             });
                         } else if (startWith.video && !_options.audioOnlyMode) {
                             requestCameraPermission(function () {
-                                getMediaStream({ video: true, audio: true }).then(function (streams) {
+                                Q.Media.WebRTCHelper.getMediaStream({ video: true, audio: true }).then(function (streams) {
                                     permissionsGrantedCallback(streams);
                                 }).catch(function (err) {
                                     console.log(err.name + ": " + err.message);
                                     console.error(err.name + ": " + err.message);
-                                    if (err.name == 'NotAllowedError') showInstructionsDialog('camera/microphone');
+                                    if (err.name == 'NotAllowedError') Q.Media.WebRTCHelper.showInstructionsDialog('camera/microphone');
                                 });
                             });
                         }
@@ -8167,25 +8010,25 @@
 
                         //requesting access to users media. Audio should always be true to avoid autoplay issues
 
-                         getMediaStreamPreferHD({ video: videoConstraints, audio: audioConstraints })
+                         Q.Media.WebRTCHelper.getMediaStreamPreferHD({ video: videoConstraints, audio: audioConstraints })
                         .then(permissionsGrantedCallback)
                         .catch(onPermissionFailed);
                         
                         /* if (startWith.video && startWith.audio && !_options.audioOnlyMode) {
-                            getMediaStream({ video: true, audio: true })
+                            Q.Media.WebRTCHelper.getMediaStream({ video: true, audio: true })
                             .then(permissionsGrantedCallback)
                             .catch(function (err) {
                                 console.log(err.name + ": " + err.message);
                                 console.error(err.name + ": " + err.message);
-                                if (err.name == 'NotAllowedError') showInstructionsDialog('camera/microphone');
+                                if (err.name == 'NotAllowedError') Q.Media.WebRTCHelper.showInstructionsDialog('camera/microphone');
                             });
                         } else {
-                            getMediaStream({ video: startWith.video, audio: true }).then(function (streams) {
+                            Q.Media.WebRTCHelper.getMediaStream({ video: startWith.video, audio: true }).then(function (streams) {
                                 permissionsGrantedCallback(streams);
                             }).catch(function (err) {
                                 console.log(err.name + ": " + err.message);
                                 console.error(err.name + ": " + err.message);
-                                if (err.name == 'NotAllowedError') showInstructionsDialog('camera/microphone');
+                                if (err.name == 'NotAllowedError') Q.Media.WebRTCHelper.showInstructionsDialog('camera/microphone');
                             });
                         } */
                     }
@@ -8194,7 +8037,7 @@
                     log('start: regular connect (desktop)');                    
 
                     //requesting access to users media. Audio should always be true to avoid autoplay issues
-                    getMediaStreamPreferHD({ video: videoConstraints, audio: audioConstraints })
+                    Q.Media.WebRTCHelper.getMediaStreamPreferHD({ video: videoConstraints, audio: audioConstraints })
                         .then(permissionsGrantedCallback)
                         .catch(onPermissionFailed);
                 }
