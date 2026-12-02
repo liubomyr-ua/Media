@@ -408,7 +408,9 @@ function _Media_dropVideo_publish($publisherId, $streamName, $params, $categorie
 	// channel/profile), hidden for Private. Also what lets Media/clip.js's
 	// joinClip() (which looks for a "Media/channel/*" relation) join a
 	// viewer to it.
-	Streams::fetchOneOrCreate($publisherId, $publisherId, 'Media/channel/main');
+	Streams::fetchOneOrCreate($publisherId, $publisherId, 'Media/channel/main', array(
+		'fields' => array('title' => Media::channelDefaultTitle($publisherId))
+	));
 	_Media_dropVideo_ensureRelation(
 		$episode, $publisherId, 'Media/channel/main', 'Media/episode',
 		$visibility !== 'private', $weight

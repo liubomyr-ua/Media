@@ -12,6 +12,27 @@
 abstract class Media
 {
 	/**
+	 * The default title for a user's own Media/channel/main stream, used
+	 * (instead of config/streams.json's static "My Clips") whenever that
+	 * stream is created for the first time, so a brand-new channel starts
+	 * out looking personalized rather than generic. Only ever applies at
+	 * creation time -- every Media/channel/main creation path in this
+	 * plugin goes through Streams::fetchOneOrCreate()/Streams::create(),
+	 * which never touches an already-existing stream's fields, so this
+	 * has no effect on a channel whose title has already been set (either
+	 * by this same default on a previous creation, or by the owner
+	 * renaming it since).
+	 * @method channelDefaultTitle
+	 * @param {string} $userId
+	 * @return {string}
+	 */
+	static function channelDefaultTitle($userId)
+	{
+		$avatar = Streams_Avatar::fetch($userId, $userId);
+		return $avatar ? $avatar->displayName() : $userId;
+	}
+
+	/**
 	 * Fetch or create presentation stream
 	 * @method presentationStream
 	 * @param {string} [$asUserId=null]
@@ -444,6 +465,9 @@ abstract class Media
 	}
 
 	/**
+	 * Despite the name, this is content-type-agnostic -- keyed purely by
+	 * rootCid -- and is also used by Media/galleryPhoto (see
+	 * Media_dropGallery_post.php) for photo manifests/rootKeys, not just video.
 	 * @method safecloudVideoWrite
 	 * @static
 	 * @param {string} $rootCid
@@ -646,6 +670,50 @@ abstract class Media
 		$rootCid = Q::ifset($video, 'rootCid', null);
 		if ($rootCid) {
 			self::safecloudVideoDelete($rootCid);
+		}
+
+		Streams::remove($publisherId, array($streamName));
+	}
+
+	/**
+	 * Deletes a Media/gallery stream created via Media/dropGallery, along
+	 * with every related Media/galleryPhoto child and each child's own
+	 * Safecloud manifest/rootKey file (see safecloudVideoDelete() -- the
+	 * same reasoning applies: once that file is gone, any ciphertext a Drop
+	 * might still be caching for that photo is permanently undecryptable).
+	 * Mirrors deleteEpisode()'s own shape/authorization check.
+	 * @method deleteGallery
+	 * @static
+	 * @param {string} $publisherId
+	 * @param {string} $streamName
+	 * @param {Users_User} $user The logged-in user requesting the delete
+	 * @throws {Users_Exception_NotAuthorized} If $user isn't the publisher or a community admin
+	 */
+	static function deleteGallery($publisherId, $streamName, $user)
+	{
+		$gallery = Streams_Stream::fetch($user->id, $publisherId, $streamName, true);
+
+		$adminLabels = Q_Config::get('Users', 'communities', 'admins', null);
+		if ($publisherId != $user->id
+		&& !(bool) Users::roles(null, $adminLabels, array(), $user->id)) {
+			throw new Users_Exception_NotAuthorized();
+		}
+
+		list($relations, $relatedStreams) = Streams::related(
+			$user->id, $publisherId, $streamName, true,
+			array('type' => 'Media/galleryPhoto', 'skipAccess' => true)
+		);
+		$photoNames = array();
+		foreach ($relatedStreams as $photo) {
+			$photoAttr = $photo->getAttribute('photo');
+			$rootCid = Q::ifset($photoAttr, 'rootCid', null);
+			if ($rootCid) {
+				self::safecloudVideoDelete($rootCid);
+			}
+			$photoNames[] = $photo->name;
+		}
+		if ($photoNames) {
+			Streams::remove($publisherId, $photoNames);
 		}
 
 		Streams::remove($publisherId, array($streamName));
