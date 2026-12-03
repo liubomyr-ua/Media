@@ -27,6 +27,10 @@
 	 *   @param {String} [options.action='Media/dropVideo'] Q.req endpoint used for both
 	 *     the initial draft-creation POST (no streamName) and the publish-on-Save
 	 *     POST (with streamName) — see Media/dropVideo/post.php.
+	 *   @param {File} [options.initialFile] Skip this tool's own Safecloud/upload
+	 *     drop zone and immediately store this file — used by Media/upload, whose
+	 *     unified drop zone has already picked out the video before this tool
+	 *     is even created.
 	 *   @param {String} [options.posterUrl] Fallback thumbnail if no video frame could be captured.
 	 *   @param {Q.Event} [options.onSaved] Fires with (err, stream) after the publish POST completes.
 	 *   @param {Q.Event} [options.onError]
@@ -39,6 +43,7 @@
 	{
 		jetUrl: null,
 		action: "Media/dropVideo",
+		initialFile: null,
 		posterUrl: "{{Media}}/img/icons/Media/episode/400.png",
 		onSaved: new Q.Event(),
 		onError: new Q.Event(function (err) {
@@ -68,7 +73,15 @@
 					onError: function (err) {
 						Q.handle(state.onError, tool, [err]);
 					}
-				}).activate();
+				}).activate(function () {
+					// Media/upload's unified drop zone already picked out
+					// this exact file before this tool was created — go
+					// straight to encrypting/storing instead of waiting for
+					// a click/drop on this tool's own (now redundant) zone.
+					if (state.initialFile) {
+						this.storeFile(state.initialFile);
+					}
+				});
 		},
 
 		/**

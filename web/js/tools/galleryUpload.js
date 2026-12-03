@@ -38,6 +38,10 @@
 	 *   @param {String} [options.streamName] Pass for Media/galleryEdit --
 	 *     an already-published gallery's stream name. Leave null for a
 	 *     fresh upload.
+	 *   @param {Array} [options.initialFiles] Skip the bootstrap zone's own
+	 *     click/drop step and immediately queue these files -- used by
+	 *     Media/upload, whose unified drop zone has already picked out
+	 *     these photos before this tool is even created.
 	 *   @param {String} [options.title]
 	 *   @param {String} [options.content]
 	 *   @param {Array} [options.categories]
@@ -59,6 +63,7 @@
 		action: "Media/dropGallery",
 		publisherId: null,
 		streamName: null,
+		initialFiles: null,
 		title: '',
 		content: '',
 		categories: [],
@@ -97,6 +102,7 @@
 		 */
 		renderBootstrap: function () {
 			var tool = this;
+			var state = tool.state;
 			var text = tool.text.galleryUpload || {};
 			var $te = $(tool.element).empty().addClass("Media_galleryUpload_tool")
 				.removeClass("Media_galleryUpload_full").addClass("Media_galleryUpload_bootstrap");
@@ -155,6 +161,15 @@
 					.filter(function (f) { return /^image\//.test(f.type); });
 				if (files.length) { tool._queueFiles(files); }
 			});
+
+			// Media/upload's unified drop zone already picked out these
+			// exact photos before this tool was created -- queue them
+			// immediately and hide the now-redundant "upload your first
+			// photo" zone (nothing left for the uploader to click/drop on).
+			if (state.initialFiles && state.initialFiles.length) {
+				$te.find('.Media_galleryUpload_firstZone').hide();
+				tool._queueFiles(state.initialFiles);
+			}
 		},
 
 		/**

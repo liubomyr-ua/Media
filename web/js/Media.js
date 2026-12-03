@@ -83,6 +83,11 @@
 			css: "{{Media}}/css/tools/videoUpload.css",
 			text: ["Media/content"]
 		},
+		"Media/upload": {
+			js: "{{Media}}/js/tools/upload.js",
+			css: "{{Media}}/css/tools/upload.css",
+			text: ["Media/content"]
+		},
 		"Media/episodeForm": {
 			js: "{{Media}}/js/tools/episodeForm.js",
 			css: "{{Media}}/css/tools/episodeForm.css",

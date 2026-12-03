@@ -54,6 +54,14 @@
     "dropGallery": {
         "PageTitle": "Create a photo gallery"
     },
+    "upload": {
+        "PageTitle": "Upload",
+        "DropLabel": "Drop a video or photos here, or click to pick",
+        "DropSub": "Encrypted with AES-256-GCM · Stored on Safecloud Drops",
+        "UnsupportedType": "Please choose a video or image file.",
+        "VideoIgnoredOthers": "Only one video can be uploaded at a time — {{count}} other file(s) were ignored.",
+        "FilesIgnoredUnsupported": "{{count}} unsupported file(s) were ignored."
+    },
     "galleryEdit": {
         "PageTitle": "Edit gallery"
     },

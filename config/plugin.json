@@ -59,6 +59,7 @@
 		    "livestreamAuth": { "module": "Media", "action": "livestreamAuth" },
 			"Media/dropVideo": {"module": "Media", "action": "dropVideo"},
 			"Media/dropGallery": {"module": "Media", "action": "dropGallery"},
+			"media/safecloud/upload": {"module": "Media", "action": "upload"},
 			"gallery/:publisherId/:galleryId": {"module": "Media", "action": "gallery"},
 			"gallery/:publisherId/:galleryId/edit": {"module": "Media", "action": "galleryEdit"},
 			"games": {"module":  "Media", "action":  "games"},

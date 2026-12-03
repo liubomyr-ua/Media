@@ -378,8 +378,8 @@ Q.Tool.define("Media/channel", function(options) {
 						publisherId: state.publisherId,
 						streamName: state.streamName,
 						relationType: "Media/gallery",
-						closeable: true,
-						editable: true,
+						closeable: false,
+						editable: false,
 						sortable: false
 					}).activate();
 				} else {
