@@ -56,10 +56,11 @@
     },
     "upload": {
         "PageTitle": "Upload",
-        "DropLabel": "Drop a video or photos here, or click to pick",
+        "DropLabel": "Drop a video, audio file, or photos here, or click to pick",
         "DropSub": "Encrypted with AES-256-GCM · Stored on Safecloud Drops",
-        "UnsupportedType": "Please choose a video or image file.",
+        "UnsupportedType": "Please choose a video, audio, or image file.",
         "VideoIgnoredOthers": "Only one video can be uploaded at a time — {{count}} other file(s) were ignored.",
+        "AudioIgnoredOthers": "Only one audio file can be uploaded at a time — {{count}} other file(s) were ignored.",
         "FilesIgnoredUnsupported": "{{count}} unsupported file(s) were ignored."
     },
     "galleryEdit": {
@@ -94,7 +95,8 @@
         "Follower": "follower",
         "Followers": "followers",
         "Videos": "Videos",
-        "Photos": "Photos"
+        "Photos": "Photos",
+        "Audios": "Audios"
     },
     "NewClip": "Make a New Clip",
     "NewClipTitlePlaceholder": "Enter Clip Title",

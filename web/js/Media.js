@@ -83,6 +83,11 @@
 			css: "{{Media}}/css/tools/videoUpload.css",
 			text: ["Media/content"]
 		},
+		"Media/audioUpload": {
+			js: "{{Media}}/js/tools/audioUpload.js",
+			css: "{{Media}}/css/tools/audioUpload.css",
+			text: ["Media/content"]
+		},
 		"Media/upload": {
 			js: "{{Media}}/js/tools/upload.js",
 			css: "{{Media}}/css/tools/upload.css",
@@ -101,6 +106,14 @@
 		"Media/episode/preview": {
 			js: "{{Media}}/js/tools/episode/preview.js",
 			css: "{{Media}}/css/tools/episodePreview.css"
+		},
+		"Media/episodeAudio/preview": {
+			js: "{{Media}}/js/tools/episodeAudio/preview.js",
+			// episodePreview.css is the one that actually defines
+			// .Media_episodes_cards's grid (columns/gaps) -- shared as-is,
+			// same reasoning as Media/gallery/preview's own identical
+			// comment just below.
+			css: ["{{Media}}/css/tools/episodePreview.css", "{{Media}}/css/tools/episodeAudioPreview.css"]
 		},
 		"Media/channel/preview": {
 			js: "{{Media}}/js/tools/channel/preview.js",

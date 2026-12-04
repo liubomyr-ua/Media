@@ -1,0 +1,58 @@
+/* Media/episodeAudio/preview -- a simple cover+title+duration+date card
+   for one audio episode, shown inside the shared .Media_episodes_cards
+   grid (see channel.js's "audios" tab and episodePreview.css's own
+   .Media_episodes_cards rules, reused as-is for layout/columns/gaps).
+   Modeled directly on Media/gallery/preview's own galleryPreview.css --
+   independent of episodePreview.css's own Media_episode_*-prefixed
+   classes, same reasoning as that file's own comment: this card needs
+   none of the views/author-byline concerns those exist for. */
+.Media_episodes_cards .Media_episodeAudio_preview_tool {
+	border-radius: 5px;
+	position: relative;
+	overflow: hidden;
+	cursor: pointer;
+}
+.Media_episodeAudio_card_con {
+	position: relative;
+}
+.Media_episodeAudio_card_inner {
+	display: flex;
+	flex-direction: column;
+}
+.Media_episodeAudio_card_bg {
+	/* Same 16/9 ratio as video cards' own thumbnail (see
+	   episodePreview.css's .Media_episode_largeThumbCard_thumb) --
+	   scales with the grid column's width instead of a fixed height. */
+	width: 100%;
+	aspect-ratio: 16 / 9;
+	border-radius: 5px;
+	background-repeat: no-repeat;
+	background-size: cover;
+	background-position: center center;
+	box-shadow: 0 7px 20px -5px rgb(0 0 0 / 50%), 0 1px 3px rgb(0 0 0 / 30%);
+}
+.Media_episodeAudio_card_info {
+	padding: 6px 2px;
+}
+.Media_episodeAudio_card_title {
+	font-weight: bold;
+	font-size: 14px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.Media_episodeAudio_card_meta {
+	font-size: 12px;
+	opacity: .7;
+	display: flex;
+	gap: 6px;
+	align-items: center;
+}
+/* Duration only renders when known ({{#if duration}} in the template) --
+   the separator is unconditional on it rather than on the date, so a
+   missing date (very new upload with no insertedTime yet) doesn't leave
+   a dangling dot. */
+.Media_episodeAudio_card_duration::after {
+	content: "\00b7";
+	margin-left: 6px;
+}

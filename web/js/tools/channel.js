@@ -132,14 +132,16 @@ Q.Tool.define("Media/channel", function(options) {
 			}
 			state.show.followersCount = !showParticipants;
 
-			// Generic "channel/:publisherId/videos"/".../photos" routes --
-			// always resolvable regardless of which app/pretty-route the
-			// current page itself was reached through (see Media/channel/
-			// response.php). isVideosTab defaults true for any tab value
-			// other than "photos" (covers state.tab's own default of
-			// "videos" and any unrecognized value the same way).
+			// Generic "channel/:publisherId/videos"/".../photos"/".../audios"
+			// routes -- always resolvable regardless of which app/pretty-
+			// route the current page itself was reached through (see
+			// Media/channel/response.php). isVideosTab defaults true for
+			// any tab value other than "photos"/"audios" (covers
+			// state.tab's own default of "videos" and any unrecognized
+			// value the same way).
 			var videosUrl = Q.url("channel/" + state.publisherId + "/videos");
 			var photosUrl = Q.url("channel/" + state.publisherId + "/photos");
+			var audiosUrl = Q.url("channel/" + state.publisherId + "/audios");
 
 			var fields = Q.extend({
 				stream: tool.stream,
@@ -153,8 +155,10 @@ Q.Tool.define("Media/channel", function(options) {
 				channelsText: tool.text.channels,
 				videosUrl: videosUrl,
 				photosUrl: photosUrl,
+				audiosUrl: audiosUrl,
 				isPhotosTab: state.tab === 'photos',
-				isVideosTab: state.tab !== 'photos'
+				isAudiosTab: state.tab === 'audios',
+				isVideosTab: state.tab !== 'photos' && state.tab !== 'audios'
 			}, state);
 
 			Q.Template.render("Media/channel", fields, function (err, html) {
@@ -365,13 +369,15 @@ Q.Tool.define("Media/channel", function(options) {
 					});
 				}
 
-				// related clips OR galleries, depending on state.tab (see
-				// Media/channel/response.php's own "tab" routing) -- both
-				// are related to this exact same Media/channel/main stream,
-				// by Media/dropVideo/post.php and Media/dropGallery/post.php
-				// respectively, using their own stream-type name as the
+				// related clips, galleries, OR audio episodes, depending on
+				// state.tab (see Media/channel/response.php's own "tab"
+				// routing) -- all three are related to this exact same
+				// Media/channel/main stream, by Media/dropVideo/post.php,
+				// Media/dropGallery/post.php, and Media/dropAudio/post.php
+				// respectively, each using its own stream-type name as the
 				// relationType (see _Media_dropGallery_publish()'s own
-				// "Media/gallery" relate call, mirroring episodes' own
+				// "Media/gallery" relate call and Media/dropAudio's own
+				// "Media/episodeAudio" one, mirroring episodes' own
 				// "Media/episode" one).
 				if (state.tab === 'photos') {
 					tool.$(".Media_episodes").tool("Streams/related", {
@@ -381,6 +387,19 @@ Q.Tool.define("Media/channel", function(options) {
 						closeable: false,
 						editable: false,
 						sortable: false
+					}).activate();
+				} else if (state.tab === 'audios') {
+					tool.$(".Media_episodes").tool("Streams/related", {
+						publisherId: state.publisherId,
+						streamName: state.streamName,
+						relationType: "Media/episodeAudio",
+						closeable: true,
+						editable: true,
+						sortable: false,
+						specificOptions: {
+							layout: Q.getObject("Media.clip.episodePreviewLayout", Q.plugins) || "cards",
+							templateStyle: "square"
+						}
 					}).activate();
 				} else {
 					tool.$(".Media_episodes").tool("Streams/related", {
@@ -497,6 +516,10 @@ Q.Template.set('Media/channel',`
 			<a class="Media_channel_tab Media_channel_tab_photos Q_button{{#if isPhotosTab}} Q_selected{{/if}}" href="{{photosUrl}}">
 				<svg class="Media_channel_tab_icon" viewBox="-0.5 0 19 19" width="18" height="18" fill="currentColor"><path d="M16.205 6.813v7.29a1.118 1.118 0 0 1-1.115 1.115H2.91a1.118 1.118 0 0 1-1.115-1.115v-7.29A1.118 1.118 0 0 1 2.91 5.698h2.902v-.365a1.118 1.118 0 0 1 1.115-1.115h4.146a1.118 1.118 0 0 1 1.115 1.115v.365h2.902a1.118 1.118 0 0 1 1.115 1.115zm-3.789 3.645A3.416 3.416 0 1 0 9 13.874a3.416 3.416 0 0 0 3.416-3.416zM10.627 8.83A2.301 2.301 0 1 1 9 8.157a2.286 2.286 0 0 1 1.627.674zm-.643-3.262a.558.558 0 1 0 .558-.557.558.558 0 0 0-.558.557z"/></svg>
 				<span class="Media_channel_tab_text">{{text.Photos}}</span>
+			</a>
+			<a class="Media_channel_tab Media_channel_tab_audios Q_button{{#if isAudiosTab}} Q_selected{{/if}}" href="{{audiosUrl}}">
+				<svg class="Media_channel_tab_icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+				<span class="Media_channel_tab_text">{{text.Audios}}</span>
 			</a>
 		</div>
 	</div>

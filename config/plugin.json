@@ -58,6 +58,7 @@
             "Media/clipEditor/webhook": {"module": "Media", "action": "clipEditor"},
 		    "livestreamAuth": { "module": "Media", "action": "livestreamAuth" },
 			"Media/dropVideo": {"module": "Media", "action": "dropVideo"},
+			"Media/dropAudio": {"module": "Media", "action": "dropAudio"},
 			"Media/dropGallery": {"module": "Media", "action": "dropGallery"},
 			"media/safecloud/upload": {"module": "Media", "action": "upload"},
 			"gallery/:publisherId/:galleryId": {"module": "Media", "action": "gallery"},
@@ -78,7 +79,8 @@
 			"channel/:publisherId": {"module": "Media", "action": "channel"},
 			"channel/:publisherId/:channelId": {"module": "Media", "action": "channel"},
 			"channel/:publisherId/videos": {"module": "Media", "action": "channel", "tab": "videos"},
-			"channel/:publisherId/photos": {"module": "Media", "action": "channel", "tab": "photos"}
+			"channel/:publisherId/photos": {"module": "Media", "action": "channel", "tab": "photos"},
+			"channel/:publisherId/audios": {"module": "Media", "action": "channel", "tab": "audios"}
 		},
 		"web": {
 			"contentSecurityPolicy": {
@@ -92,6 +94,11 @@
 				"maxStretch": 40
 			},
 			"Media/clip": {
+				"sizes": ["40", "50", "80", "200", "400", "x400", "400x"],
+				"defaultSize": "50",
+				"maxStretch": 40
+			},
+			"Media/episodeAudio": {
 				"sizes": ["40", "50", "80", "200", "400", "x400", "400x"],
 				"defaultSize": "50",
 				"maxStretch": 40
@@ -430,6 +437,26 @@
 				"defaults": {
 					"icon": "{{Media}}/img/icons/Media/episode",
 					"title": "Untitled Episode",
+					"readLevel": 40,
+					"writeLevel": 23,
+					"adminLevel": 20
+				},
+				"create": true,
+				"close": true,
+				"edit": [
+					"title",
+					"content",
+					"attributes"
+				],
+				"uri": "Media/clip publisherId={{publisherId}} clipId={{streamName.[2]}}",
+				"url": "{{baseUrl}}/clip/{{publisherId}}/{{streamName.[2]}}",
+				"syncRelations": ["from"]
+			},
+			"Media/episodeAudio": {
+				"emoji": "🎧",
+				"defaults": {
+					"icon": "{{Media}}/img/icons/Media/episode",
+					"title": "Untitled Audio Episode",
 					"readLevel": 40,
 					"writeLevel": 23,
 					"adminLevel": 20

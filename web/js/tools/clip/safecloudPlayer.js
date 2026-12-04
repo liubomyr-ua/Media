@@ -79,12 +79,19 @@
             var payment = Q.getObject("Media.clip.payment", Q.plugins) || {};
             var safecloudVideo = Q.getObject("Media.clip.video", Q.plugins);
             if (payment.required && !(safecloudVideo && safecloudVideo.teaser)) {
-                var videoRef = stream.getAttribute("video") || {};
+                // Falls back to 'audio' for a Media/episodeAudio stream —
+                // see the 'video' lookup just below for why.
+                var videoRef = stream.getAttribute("video") || stream.getAttribute("audio") || {};
                 tool.renderPaywall(payment, videoRef.rootCid);
                 return Q.handle(state.onPlayerReady, tool, [null]);
             }
 
-            var video = stream.getAttribute("video") || {};
+            // Falls back to the 'audio' attribute for a Media/episodeAudio
+            // stream (see Media/dropAudio/post.php) — both kinds store the
+            // safecloud reference the same shape (source/rootCid/url/
+            // clipStart/clipEnd), so everything below already works
+            // unchanged for either kind once 'video' holds the right one.
+            var video = stream.getAttribute("video") || stream.getAttribute("audio") || {};
             if (video.source === "safecloud" && safecloudVideo && safecloudVideo.manifest) {
                 // Safecloud-encrypted upload (see Media/videoUpload,
                 // Media/dropVideo) — plays via the same Safecloud/video
@@ -311,7 +318,7 @@
                 // page itself failing, especially since it happens with no
                 // warning right as the video is still visibly paused on
                 // screen), not the instant the range ends.
-                var video = stream.getAttribute("video") || {};
+                var video = stream.getAttribute("video") || stream.getAttribute("audio") || {};
                 if (video.episodePublisherId && video.episodeStreamName) {
                     var episodeUrl = Q.url('clip/' + video.episodePublisherId + '/'
                         + video.episodeStreamName.split('/').pop());
@@ -338,7 +345,7 @@
             // already signed in.
             if (Q.Users.loggedInUserId()) {
                 var payment = Q.getObject("Media.clip.payment", Q.plugins) || {};
-                var video = stream.getAttribute("video") || {};
+                var video = stream.getAttribute("video") || stream.getAttribute("audio") || {};
                 tool.renderPaywall(payment, video.rootCid);
                 return;
             }

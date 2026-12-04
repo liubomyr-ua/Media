@@ -364,7 +364,8 @@
                 audio: audio,
                 hasVideo: hasVideo,
                 videoCurrent: hasVideo ? "Q_current" : null,
-                audioCurrent: !hasVideo && audio.url ? "Q_current" : null,
+                audioCurrent: !hasVideo && (audio.url || audio.source === "safecloud") ? "Q_current" : null,
+                hasAudio: !!(audio.url || audio.source === "safecloud"),
                 segmentsAreVisible: tool.stream.fields.type == 'Media/clip' && showSegmentClips ? "Q_current" : null,
                 publisherId: state.publisherId,
                 streamName: state.streamName,
@@ -890,7 +891,32 @@
                 }
 
                 var audio = tool.stream.getAttribute("audio") || {};
-                if (audio.url) {
+                if (audio.source === "safecloud") {
+                    // Safecloud-encrypted audio episode (see
+                    // Media/audioUpload, Media/dropAudio) — same
+                    // Media/clip/safecloudPlayer tool the video branch
+                    // above uses on .Media_video, just mounted on
+                    // .Media_audio instead; it already only cares about
+                    // source/rootCid, never which DOM element it's on
+                    // (Safecloud/video's own <video> element plays an
+                    // audio-only source fine — see that tool's own doc
+                    // comment).
+                    $(".Media_audio", tool.element).tool("Media/clip/safecloudPlayer", {
+                        stream: tool.stream,
+                        publisherId: state.publisherId,
+                        streamName: state.streamName,
+                        qVideoOptions: state.qAudioOptions,
+                        onPlay: tool.joinClip.bind(tool),
+                        onPlaying: tool.watchClip.bind(tool),
+                        onPlayerReady: function (playerTool) {
+                            tool.audioTool = playerTool;
+                            pipeToolActivated.fill("media")();
+                        },
+                        onNeedsRefresh: function () {
+                            tool.refresh();
+                        }
+                    }).activate();
+                } else if (audio.url) {
                     $(".Media_audio", tool.element).tool("Q/audio", Q.extend({
                         url: audio.url,
                         clipStart: audio.clipStart,
@@ -1648,7 +1674,7 @@
         + '{{#if hasVideo}}'
         + '		<div class="{{videoCurrent}} Media_video Media_player"></div>'
         + '{{/if}}'
-        + '{{#if audio.url}}'
+        + '{{#if hasAudio}}'
         + '		<div class="{{audioCurrent}} Media_audio Media_player"></div>'
         + '{{/if}}',
         {
@@ -1692,7 +1718,7 @@
         + '     {{#if hasVideo}}'
         + '		    <div class="Media_tab {{videoCurrent}}" data-clip="Media_video">{{Video}}</div>'
         + '     {{/if}}'
-        + '     {{#if audio.url}}'
+        + '     {{#if hasAudio}}'
         + '		    <div class="Media_tab {{audioCurrent}}" data-clip="Media_audio">{{Audio}}</div>'
         + '     {{/if}}'
         + '     {{#if hasVideo}}'
@@ -1862,7 +1888,7 @@
         + '			<div class="{{videoCurrent}} Media_video"></div>'
         + '		</div>'
         + '{{/if}}'
-        + '{{#if audio.url}}'
+        + '{{#if hasAudio}}'
         + '		<div class="{{audioCurrent}} Media_audio Media_player"></div>'
         + '{{/if}}'
         + '<div class="Media_clips_list Media_player">'
@@ -1874,7 +1900,7 @@
         + '     {{#if hasVideo}}'
         + '		    <div class="Media_tab {{videoCurrent}}" data-clip="Media_clip_player_wrapper">{{Video}}</div>'
         + '     {{/if}}'
-        + '     {{#if audio.url}}'
+        + '     {{#if hasAudio}}'
         + '		    <div class="Media_tab {{audioCurrent}}" data-clip="Media_audio">{{Audio}}</div>'
         + '     {{/if}}'
         + '     {{#if hasVideo}}'

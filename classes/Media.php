@@ -666,13 +666,60 @@ abstract class Media
 			throw new Users_Exception_NotAuthorized();
 		}
 
-		$video = $episode->getAttribute('video');
-		$rootCid = Q::ifset($video, 'rootCid', null);
+		// Falls back to the 'audio' attribute for a Media/episodeAudio
+		// stream (see Media/dropAudio/post.php) -- both kinds store their
+		// safecloud rootCid the same shape, just under a different
+		// attribute key, and deleteEpisode() is shared by both.
+		$media = $episode->getAttribute('video') ?: $episode->getAttribute('audio');
+		$rootCid = Q::ifset($media, 'rootCid', null);
 		if ($rootCid) {
 			self::safecloudVideoDelete($rootCid);
 		}
 
 		Streams::remove($publisherId, array($streamName));
+	}
+
+	/**
+	 * Relates or unrelates $stream to/from a single (toPublisherId,
+	 * toStreamName, type) target so it matches $shouldBeRelated, without
+	 * disturbing an already-correct relation's weight (only a NEW relate
+	 * call sets $weight; nothing re-touches one that already exists).
+	 * Generic lift of the same idempotent logic
+	 * Media_dropVideo_post.php's own private
+	 * _Media_dropVideo_ensureRelation() already uses -- added here, as new
+	 * code, for Media/dropAudio/post.php to call; dropVideo's own copy is
+	 * left exactly as it was (see that file's own comments for why).
+	 * @method ensureStreamRelation
+	 * @static
+	 * @param {Streams_Stream} $stream
+	 * @param {string} $toPublisherId
+	 * @param {string} $toStreamName
+	 * @param {string} $type
+	 * @param {boolean} $shouldBeRelated
+	 * @param {integer} $weight
+	 */
+	static function ensureStreamRelation($stream, $toPublisherId, $toStreamName, $type, $shouldBeRelated, $weight)
+	{
+		$existing = Streams_RelatedTo::select()->where(array(
+			"toPublisherId" => $toPublisherId,
+			"toStreamName" => $toStreamName,
+			"type" => $type,
+			"fromPublisherId" => $stream->publisherId,
+			"fromStreamName" => $stream->name
+		))->limit(1)->fetchDbRow();
+
+		if ($shouldBeRelated && !$existing) {
+			$stream->relateTo((object) array("publisherId" => $toPublisherId, "name" => $toStreamName), $type, $toPublisherId, array(
+				'skipAccess' => true,
+				'weight' => $weight
+			));
+		} elseif (!$shouldBeRelated && $existing) {
+			Streams::unrelate(
+				$stream->publisherId, $toPublisherId, $toStreamName, $type,
+				$stream->publisherId, $stream->name,
+				array('skipAccess' => true)
+			);
+		}
 	}
 
 	/**

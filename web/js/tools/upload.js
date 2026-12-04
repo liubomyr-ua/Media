@@ -23,6 +23,7 @@
 	 * @param {Object} [options]
 	 *   @param {String} [options.jetUrl] Safecloud Jet server URL, passed through.
 	 *   @param {String} [options.actionVideo='Media/dropVideo']
+	 *   @param {String} [options.actionAudio='Media/dropAudio']
 	 *   @param {String} [options.actionGallery='Media/dropGallery']
 	 *   @param {Q.Event} [options.onSaved] Fires with (err, stream) after either flow's publish POST completes.
 	 *   @param {Q.Event} [options.onError]
@@ -35,6 +36,7 @@
 	{
 		jetUrl: null,
 		actionVideo: "Media/dropVideo",
+		actionAudio: "Media/dropAudio",
 		actionGallery: "Media/dropGallery",
 		onSaved: new Q.Event(),
 		onError: new Q.Event(function (err) {
@@ -63,7 +65,7 @@
 					"<div class='Media_upload_sub'>" +
 						(text.DropSub || "Encrypted with AES-256-GCM · Stored on Safecloud Drops") +
 					"</div>" +
-					"<input class='Media_upload_input' type='file' accept='video/*,image/*' multiple style='display:none'>" +
+					"<input class='Media_upload_input' type='file' accept='video/*,audio/*,image/*' multiple style='display:none'>" +
 				"</div>"
 			).appendTo($te);
 
@@ -101,20 +103,23 @@
 		 * idioms already used elsewhere (Safecloud/upload.js,
 		 * Media/galleryUpload.js), then dispatches to whichever existing
 		 * flow fits. A video, if present, always wins -- one episode per
-		 * upload has no UI for more than one file -- and everything else
-		 * selected alongside it is reported as ignored rather than
-		 * silently dropped. Otherwise every image file becomes one
-		 * gallery batch.
+		 * upload has no UI for more than one file -- then audio, then
+		 * everything else selected alongside the winner is reported as
+		 * ignored rather than silently dropped. Otherwise every image file
+		 * becomes one gallery batch.
 		 * @method handleFiles
 		 * @param {Array} files
 		 */
 		handleFiles: function (files) {
 			var tool = this;
 			var videos = [];
+			var audios = [];
 			var images = [];
 			files.forEach(function (f) {
 				if (f.type && f.type.indexOf('video/') === 0) {
 					videos.push(f);
+				} else if (f.type && f.type.indexOf('audio/') === 0) {
+					audios.push(f);
 				} else if (/^image\//.test(f.type)) {
 					images.push(f);
 				}
@@ -122,12 +127,14 @@
 
 			if (videos.length) {
 				tool.showVideo(videos[0], files.length - 1);
+			} else if (audios.length) {
+				tool.showAudio(audios[0], files.length - 1);
 			} else if (images.length) {
 				tool.showGallery(images, files.length - images.length);
 			} else {
 				Q.handle(tool.state.onError, tool, [new Error(
 					(tool.text.upload || {}).UnsupportedType
-					|| "Please choose a video or image file."
+					|| "Please choose a video, audio, or image file."
 				)]);
 			}
 		},
@@ -154,6 +161,34 @@
 			$("<div class='Media_upload_flow'>").appendTo($te).tool("Media/videoUpload", {
 				jetUrl: state.jetUrl,
 				action: state.actionVideo,
+				initialFile: file,
+				onSaved: state.onSaved,
+				onError: state.onError
+			}).activate();
+		},
+
+		/**
+		 * @method showAudio
+		 * @param {File} file
+		 * @param {Number} ignoredCount Other files selected alongside this one, if any.
+		 */
+		showAudio: function (file, ignoredCount) {
+			var tool = this;
+			var state = tool.state;
+			var text = tool.text.upload || {};
+			var $te = $(tool.element).empty().addClass("Media_upload_audio");
+
+			if (ignoredCount > 0) {
+				$("<div class='Media_upload_notice'>").text(
+					(text.AudioIgnoredOthers
+						|| "Only one audio file can be uploaded at a time — {{count}} other file(s) were ignored.")
+						.interpolate({ count: ignoredCount })
+				).appendTo($te);
+			}
+
+			$("<div class='Media_upload_flow'>").appendTo($te).tool("Media/audioUpload", {
+				jetUrl: state.jetUrl,
+				action: state.actionAudio,
 				initialFile: file,
 				onSaved: state.onSaved,
 				onError: state.onError
