@@ -509,17 +509,14 @@ Q.Template.set('Media/channel',`
 			</button>
 		</div>
 		<div class="Media_channel_nav">
-			<a class="Media_channel_tab Media_channel_tab_videos Q_button{{#if isVideosTab}} Q_selected{{/if}}" href="{{videosUrl}}">
+			<a class="Media_channel_tab Media_channel_tab_videos Q_button{{#if isVideosTab}} Q_selected{{/if}}" href="{{videosUrl}}" title="{{text.Videos}}">
 				<svg class="Media_channel_tab_icon" viewBox="0 0 20 20" width="18" height="18" fill="currentColor"><path d="M19 15V5c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h13c1.1 0 2-.9 2-2zM8 14V6l6 4z"/></svg>
-				<span class="Media_channel_tab_text">{{text.Videos}}</span>
 			</a>
-			<a class="Media_channel_tab Media_channel_tab_photos Q_button{{#if isPhotosTab}} Q_selected{{/if}}" href="{{photosUrl}}">
+			<a class="Media_channel_tab Media_channel_tab_photos Q_button{{#if isPhotosTab}} Q_selected{{/if}}" href="{{photosUrl}}" title="{{text.Photos}}">
 				<svg class="Media_channel_tab_icon" viewBox="-0.5 0 19 19" width="18" height="18" fill="currentColor"><path d="M16.205 6.813v7.29a1.118 1.118 0 0 1-1.115 1.115H2.91a1.118 1.118 0 0 1-1.115-1.115v-7.29A1.118 1.118 0 0 1 2.91 5.698h2.902v-.365a1.118 1.118 0 0 1 1.115-1.115h4.146a1.118 1.118 0 0 1 1.115 1.115v.365h2.902a1.118 1.118 0 0 1 1.115 1.115zm-3.789 3.645A3.416 3.416 0 1 0 9 13.874a3.416 3.416 0 0 0 3.416-3.416zM10.627 8.83A2.301 2.301 0 1 1 9 8.157a2.286 2.286 0 0 1 1.627.674zm-.643-3.262a.558.558 0 1 0 .558-.557.558.558 0 0 0-.558.557z"/></svg>
-				<span class="Media_channel_tab_text">{{text.Photos}}</span>
 			</a>
-			<a class="Media_channel_tab Media_channel_tab_audios Q_button{{#if isAudiosTab}} Q_selected{{/if}}" href="{{audiosUrl}}">
+			<a class="Media_channel_tab Media_channel_tab_audios Q_button{{#if isAudiosTab}} Q_selected{{/if}}" href="{{audiosUrl}}" title="{{text.Audios}}">
 				<svg class="Media_channel_tab_icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
-				<span class="Media_channel_tab_text">{{text.Audios}}</span>
 			</a>
 		</div>
 	</div>

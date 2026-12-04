@@ -103,36 +103,31 @@
     background-color: #000;
     color: #fff;
 }
+/* Always icon-only (no label span in the template any more -- the tab's
+   own "title" attribute covers accessibility/tooltip instead). Unlike
+   the tabs, the Share button still carries a text label alongside its
+   icon, so its own icon/text toggling below (still responsive to
+   available width) is untouched. */
 .Media_channel_tool .Media_channel_tab_icon {
-    display: none;
+    display: inline-flex;
     flex: none;
 }
-/* Icon-only tabs and icon-only Share, desktop only: a 300px fixed column
-   (the common case) always has room for "Videos"/"Photos" as text, but a
-   stretched first column sharing space with two or more other open
-   columns (.Q_columns_tool[data-column-count="3"] and up) gets squeezed
-   well below that -- and separately, any column can end up narrower than
-   that for other reasons (a resized browser window, a differently
-   configured app), which the ChannelHeader container query below catches
-   on its own regardless of column count. Both conditions swap in the
-   same icon. Scoped to .Q_notMobile because on mobile each column is
-   already a full-width, single-column view (see columns.css's own
-   .Q_mobile .Q_columns_column rule) with plenty of room for the text. */
-.Q_notMobile .Q_columns_tool[data-column-count="3"] .Media_channel_tool .Media_channel_tab_icon,
-.Q_notMobile .Q_columns_tool.Q_columns_over3 .Media_channel_tool .Media_channel_tab_icon {
-    display: inline-flex;
-}
-.Q_notMobile .Q_columns_tool[data-column-count="3"] .Media_channel_tool .Media_channel_tab_text,
-.Q_notMobile .Q_columns_tool.Q_columns_over3 .Media_channel_tool .Media_channel_tab_text,
+/* Icon-only Share, desktop only: a 300px fixed column (the common case)
+   always has room for "Share" as text, but a stretched first column
+   sharing space with two or more other open columns
+   (.Q_columns_tool[data-column-count="3"] and up) gets squeezed well
+   below that -- and separately, any column can end up narrower than that
+   for other reasons (a resized browser window, a differently configured
+   app), which the ChannelHeader container query below catches on its own
+   regardless of column count. Scoped to .Q_notMobile because on mobile
+   each column is already a full-width, single-column view (see
+   columns.css's own .Q_mobile .Q_columns_column rule) with plenty of
+   room for the text. */
 .Q_notMobile .Q_columns_tool[data-column-count="3"] .Media_channel_tool .Media_channel_share_text,
 .Q_notMobile .Q_columns_tool.Q_columns_over3 .Media_channel_tool .Media_channel_share_text {
     display: none;
 }
 @container ChannelHeader (max-width: 360px) {
-    .Q_notMobile .Media_channel_tool .Media_channel_tab_icon {
-        display: inline-flex;
-    }
-    .Q_notMobile .Media_channel_tool .Media_channel_tab_text,
     .Q_notMobile .Media_channel_tool .Media_channel_share_text {
         display: none;
     }
