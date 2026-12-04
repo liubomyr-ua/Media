@@ -39,6 +39,25 @@
 	}
 }
 
+/* episodePreview.css's own .Media_episode_largeThumbCard_thumb rule (the
+   one giving it an actual visible size: width/aspect-ratio/border-radius/
+   overflow, not just background properties) is ALSO scoped behind the
+   ".Media_episode_preview_tool" ancestor this tool doesn't carry (see
+   this file's own top comment) -- confirmed live: without this, the thumb
+   div had no intrinsic size at all and collapsed to invisible, even
+   though the icon file/URL behind it were both perfectly correct.
+   Replicated against this tool's own real class, same reasoning as the
+   hover/selected block above. */
+.Media_episodeAudio_preview_tool .Media_episode_largeThumbCard_thumb {
+	position: relative;
+	width: 100%;
+	aspect-ratio: 16 / 9;
+	border-radius: 10px;
+	background-repeat: no-repeat;
+	background-position: center center;
+	overflow: hidden;
+}
+
 /* The one real content difference from video: cover art is typically a
    square logo/portrait (e.g. a podcast's own artwork, or the default
    headphones placeholder), not an edge-to-edge photo like a video frame,
