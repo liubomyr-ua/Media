@@ -744,12 +744,16 @@
                             // description/categories block after switching tabs
                             // and back. tool.$(...) matches where they really are.
                             var editClassName = "Media_episode_edit";
-                            if (tool.stream.fields.type === "Media/episode"
+                            var isAudioEpisode = tool.stream.fields.type === "Media/episodeAudio";
+                            if ((tool.stream.fields.type === "Media/episode" || isAudioEpisode)
                             && tool.stream.testWriteLevel("edit")
                             && !tool.$("." + editClassName).length) {
+                                var editLabel = isAudioEpisode
+                                    ? (Q.getObject(["clip", "EditAudio"], tool.text) || "Edit audio")
+                                    : (Q.getObject(["clip", "EditVideo"], tool.text) || "Edit video");
                                 var $editLink = $("<a class='" + editClassName + "'>")
                                     .attr("href", tool.stream.url() + "/edit")
-                                    .text(Q.getObject(["clip", "EditVideo"], tool.text) || "Edit video")
+                                    .text(editLabel)
                                     .insertBefore(tool.$(".Media_clip_participants"));
                                 // Twitch-style layout: Edit/Share read as a
                                 // matched pair of owner-action pills next to
