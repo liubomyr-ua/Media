@@ -455,7 +455,7 @@
 			"Media/episodeAudio": {
 				"emoji": "🎧",
 				"defaults": {
-					"icon": "{{Media}}/img/icons/Media/episode",
+					"icon": "{{Media}}/img/icons/Media/episodeAudio",
 					"title": "Untitled Audio Episode",
 					"readLevel": 40,
 					"writeLevel": 23,

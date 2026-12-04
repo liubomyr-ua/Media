@@ -43,7 +43,7 @@
 		jetUrl: null,
 		action: "Media/dropAudio",
 		initialFile: null,
-		posterUrl: "{{Media}}/img/icons/Media/episode/400.png",
+		posterUrl: "{{Media}}/img/icons/Media/episodeAudio/400.png",
 		onSaved: new Q.Event(),
 		onError: new Q.Event(function (err) {
 			console.warn("Media/audioUpload error:", err && err.message || err);
