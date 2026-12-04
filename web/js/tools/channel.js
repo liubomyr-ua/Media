@@ -393,8 +393,8 @@ Q.Tool.define("Media/channel", function(options) {
 						publisherId: state.publisherId,
 						streamName: state.streamName,
 						relationType: "Media/episodeAudio",
-						closeable: true,
-						editable: true,
+						closeable: false,
+						editable: false,
 						sortable: false,
 						specificOptions: {
 							layout: Q.getObject("Media.clip.episodePreviewLayout", Q.plugins) || "cards",
