@@ -354,26 +354,43 @@
 				fields.streamName = tool.draftStream.name;
 			}
 
-			Q.req(state.action, ["result", "stream", "photo"], function (err, response) {
-				var msg = Q.firstErrorMessage(err, response && response.errors);
-				if (msg) {
-					Q.handle(state.onError, tool, [new Error(msg)]);
-					return callback && callback();
-				}
-				var stream = Q.getObject(["slots", "stream"], response);
-				if (!stream) { return callback && callback(); }
-				tool.draftStream = stream;
-				if (isFirst) {
-					tool.pendingCoverDataUrl = null;
-					tool.renderFull();
-				} else if (tool.albumTool) {
-					tool.albumTool.refresh();
-				}
-				if (callback) { callback(); }
-			}, {
-				method: "post",
-				fields: fields
-			});
+			(function postPhoto() {
+				Q.req(state.action, ["result", "stream", "photo"], function (err, response) {
+					var msg = Q.firstErrorMessage(err, response && response.errors);
+					if (msg) {
+						Q.handle(state.onError, tool, [new Error(msg)]);
+						return callback && callback();
+					}
+					// Only the first (gallery-create) call can ever get this
+					// -- see Media::checkUploadFeeBalance()'s safety-net
+					// check in dropGallery/post.php's create-draft branch;
+					// the primary gate is Media.checkUploadFee() in
+					// Media/upload.js's handleFiles(), before any photo was
+					// even read. Retrying this exact call after topping up
+					// is safe -- the photo's already-uploaded manifest/
+					// rootKey are still in `fields`.
+					if (Q.getObject(["slots", "result"], response) === "needPayment") {
+						var needCredits = Q.getObject(["slots", "needCredits"], response) || {};
+						Q.Media.buyMissingCredits(needCredits.amount, postPhoto, function () {
+							callback && callback();
+						});
+						return;
+					}
+					var stream = Q.getObject(["slots", "stream"], response);
+					if (!stream) { return callback && callback(); }
+					tool.draftStream = stream;
+					if (isFirst) {
+						tool.pendingCoverDataUrl = null;
+						tool.renderFull();
+					} else if (tool.albumTool) {
+						tool.albumTool.refresh();
+					}
+					if (callback) { callback(); }
+				}, {
+					method: "post",
+					fields: fields
+				});
+			})();
 		},
 
 		/**
@@ -501,6 +518,17 @@
 				if (msg) {
 					tool.formTool.showError(msg);
 					Q.handle(state.onError, tool, [new Error(msg)]);
+					return;
+				}
+				// See Media/videoUpload.js's own publish()'s identical
+				// needPayment handling.
+				if (Q.getObject(["slots", "result"], response) === "needPayment") {
+					var needCredits = Q.getObject(["slots", "needCredits"], response) || {};
+					Q.Media.buyMissingCredits(needCredits.amount, function () {
+						tool.publish(fields);
+					}, function () {
+						tool.formTool.setSaving(false);
+					});
 					return;
 				}
 				var stream = Q.getObject(["slots", "stream"], response);

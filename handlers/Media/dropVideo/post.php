@@ -153,6 +153,12 @@ function Media_dropVideo_post($params = array())
 		$episode = _Media_dropVideo_createDraft($publisherId, $params, $categories, $priceStream, $pricePerMinute);
 	}
 
+	if (!$episode) {
+		// needPayment/needCredits slots already set by the create/publish
+		// branch below — same early-return shape as Media_clip_post().
+		return Q_Response::setSlot('stream', false);
+	}
+
 	Q_Response::setSlot('result', true);
 	Q_Response::setSlot('stream', $episode->exportArray());
 }
@@ -174,6 +180,17 @@ function _Media_dropVideo_visibility($visibility)
  */
 function _Media_dropVideo_createDraft($publisherId, $params, $categories, $priceStream, $pricePerMinute)
 {
+	$user = Users::loggedInUser(true);
+	if (!Media::checkUploadFeeBalance('video', $user->id)) {
+		$fee = Media::uploadFee('video');
+		Q_Response::setSlot('result', 'needPayment');
+		Q_Response::setSlot('needCredits', array(
+			'amount' => $fee['amount'] - Assets_Credits::amount(null, $user->id),
+			'currency' => $fee['currency']
+		));
+		return null;
+	}
+
 	$manifestJson = Q::ifset($params, 'manifest', null);
 	$rootKey = Q::ifset($params, 'rootKey', null);
 	$manifest = $manifestJson ? json_decode($manifestJson, true) : null;
@@ -287,6 +304,20 @@ function _Media_dropVideo_publish($publisherId, $streamName, $params, $categorie
 	}
 
 	$wasDraft = (bool) $episode->getAttribute('draft');
+
+	if ($wasDraft) {
+		try {
+			Media::chargeUploadFee('video', $user->id, $publisherId, $streamName);
+		} catch (Assets_Exception_NotEnoughCredits $e) {
+			$fee = Media::uploadFee('video');
+			Q_Response::setSlot('result', 'needPayment');
+			Q_Response::setSlot('needCredits', array(
+				'amount' => $e->missing,
+				'currency' => $fee['currency']
+			));
+			return null;
+		}
+	}
 
 	$title = trim((string) Q::ifset($params, 'title', ''));
 	if ($title !== '') {

@@ -151,27 +151,43 @@
 				if (!state.action) {
 					return;
 				}
-				Q.req(state.action, ["result", "stream"], function (err, response) {
-					var msg = Q.firstErrorMessage(err, response && response.errors);
-					if (msg) {
-						Q.handle(state.onError, tool, [new Error(msg)]);
-						return;
-					}
-					var stream = Q.getObject(["slots", "stream"], response);
-					if (!stream) { return; }
-					tool.draftStream = stream;
-					tool.onSiteUrl = stream.url;
-					tool.formTool.setLinks(tool.onSiteUrl, tool.standaloneUrl);
-				}, {
-					method: "post",
-					fields: {
-						title: defaultTitle,
-						manifest: JSON.stringify(manifest),
-						rootKey: rootKey,
-						videoThumbnail: tool.videoThumbnail || "",
-						videoDuration: tool.videoDuration
-					}
-				});
+				(function createDraft() {
+					Q.req(state.action, ["result", "stream"], function (err, response) {
+						var msg = Q.firstErrorMessage(err, response && response.errors);
+						if (msg) {
+							Q.handle(state.onError, tool, [new Error(msg)]);
+							return;
+						}
+						// Rare race only -- Media.checkUploadFee() already
+						// gated this whole upload before the file was even
+						// read (see Media/upload.js's handleFiles()); this is
+						// just the server-side safety net from
+						// Media::checkUploadFeeBalance() catching a balance
+						// that dropped in between. The already-uploaded
+						// manifest/rootKey are still in memory, so retrying
+						// this exact draft-create call after topping up is
+						// safe and cheap (no re-upload needed).
+						if (Q.getObject(["slots", "result"], response) === "needPayment") {
+							var needCredits = Q.getObject(["slots", "needCredits"], response) || {};
+							Q.Media.buyMissingCredits(needCredits.amount, createDraft);
+							return;
+						}
+						var stream = Q.getObject(["slots", "stream"], response);
+						if (!stream) { return; }
+						tool.draftStream = stream;
+						tool.onSiteUrl = stream.url;
+						tool.formTool.setLinks(tool.onSiteUrl, tool.standaloneUrl);
+					}, {
+						method: "post",
+						fields: {
+							title: defaultTitle,
+							manifest: JSON.stringify(manifest),
+							rootKey: rootKey,
+							videoThumbnail: tool.videoThumbnail || "",
+							videoDuration: tool.videoDuration
+						}
+					});
+				})();
 			});
 		},
 
@@ -215,6 +231,22 @@
 					if (msg) {
 						tool.formTool.showError(msg);
 						Q.handle(state.onError, tool, [new Error(msg)]);
+						return;
+					}
+					// Only the FIRST publish of a draft can ever trigger
+					// this -- see Media::chargeUploadFee()'s $wasDraft gate
+					// in dropVideo/post.php. Tops up the wallet, then simply
+					// retries this same publish() call; the server's own
+					// Media::chargeUploadFee() is the only thing that
+					// actually charges the fee, so there's no double-charge
+					// risk in retrying.
+					if (Q.getObject(["slots", "result"], response) === "needPayment") {
+						var needCredits = Q.getObject(["slots", "needCredits"], response) || {};
+						Q.Media.buyMissingCredits(needCredits.amount, function () {
+							tool.publish(fields);
+						}, function () {
+							tool.formTool.setSaving(false);
+						});
 						return;
 					}
 					var stream = Q.getObject(["slots", "stream"], response);

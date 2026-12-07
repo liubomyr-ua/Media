@@ -799,6 +799,64 @@
 		});
 	}
 	
+	/**
+	 * Client-side pre-flight for Media.uploading.fee (see
+	 * Media/before/Q_responseExtras.php, which mirrors the server config to
+	 * Q.plugins.Media.uploading.fee) -- meant to gate a drop zone BEFORE any
+	 * file is read/uploaded, not just before the draft-create POST, since
+	 * that POST only fires after Safecloud has already stored the file's
+	 * raw bytes. The server (Media::checkUploadFeeBalance(), called from
+	 * each dropVideo/dropAudio/dropGallery draft-create branch) re-checks
+	 * independently as a safety net -- this is only the primary, fast gate.
+	 * @method checkUploadFee
+	 * @param {string} kind One of "video", "audio", "photo"
+	 * @param {Function} callback Receives (allowed, fee, balance)
+	 */
+	Media.checkUploadFee = function (kind, callback) {
+		var fee = Q.getObject(["Media", "uploading", "fee", kind], Q.plugins) || {};
+		if (!fee.enabled || !fee.amount) {
+			return callback(true, fee, null);
+		}
+		Q.Assets.Credits.getStream(function (err) {
+			var balance = err ? 0 : this.getAttribute("amount");
+			callback(balance >= fee.amount, fee, balance);
+		});
+	};
+
+	/**
+	 * Shows the standard "you need N more credits" purchase dialog (the same
+	 * Q.Assets.Credits.buy() modal used everywhere else in this app), then
+	 * calls onSuccess once the user has topped up. Used by both the upload
+	 * pre-flight check (Media.checkUploadFee) and the needPayment retry path
+	 * on Publish (see Media/drop{Video,Audio,Gallery}/post.php, which do the
+	 * actual fee charge server-side via Media::chargeUploadFee()) -- this
+	 * only tops up the general wallet, it never pays toward any particular
+	 * destination itself, so there's no risk of double-charging on retry
+	 * (unlike Q.Assets.pay(), which always targets a specific toStream/
+	 * toUserId and would have performed the real charge a second time).
+	 * Credits.buy() prices its dialog in a real-world currency, not credits
+	 * directly, so this converts using the same exchange rate Q.Assets.pay()
+	 * itself uses for a "credits"-denominated shortfall.
+	 * @method buyMissingCredits
+	 * @param {Number} missingCredits
+	 * @param {Function} onSuccess
+	 * @param {Function} [onFailure]
+	 */
+	Media.buyMissingCredits = function (missingCredits, onSuccess, onFailure) {
+		var buyCurrency = Q.getObject(["Assets", "Credits", "defaultCurrency"], Q) || "USD";
+		var rate = Q.getObject(["exchange", buyCurrency], Q.Assets.Credits);
+		if (!rate) {
+			return Q.alert(Q.text.Assets.credits.ErrorInvalidCurrency.interpolate({ currency: buyCurrency }));
+		}
+		Q.Assets.Credits.buy({
+			missing: true,
+			currency: buyCurrency,
+			amount: missingCredits / rate,
+			onSuccess: onSuccess,
+			onFailure: onFailure
+		});
+	};
+
 	Media.openLivestreamTool = function (publisherId, streamName, options) {
 		if(!options) options = {};
 		return new Promise(function (resolve, reject) {

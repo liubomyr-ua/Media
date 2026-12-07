@@ -126,17 +126,50 @@
 			});
 
 			if (videos.length) {
-				tool.showVideo(videos[0], files.length - 1);
+				tool._checkFeeThenShow('video', function () {
+					tool.showVideo(videos[0], files.length - 1);
+				});
 			} else if (audios.length) {
-				tool.showAudio(audios[0], files.length - 1);
+				tool._checkFeeThenShow('audio', function () {
+					tool.showAudio(audios[0], files.length - 1);
+				});
 			} else if (images.length) {
-				tool.showGallery(images, files.length - images.length);
+				tool._checkFeeThenShow('photo', function () {
+					tool.showGallery(images, files.length - images.length);
+				});
 			} else {
 				Q.handle(tool.state.onError, tool, [new Error(
 					(tool.text.upload || {}).UnsupportedType
 					|| "Please choose a video, audio, or image file."
 				)]);
 			}
+		},
+
+		/**
+		 * Gates a dropped file's upload flow behind Media.checkUploadFee() --
+		 * blocks with the standard Credits top-up dialog, before any file is
+		 * read/uploaded, if Media.uploading.fee is enabled for this kind and
+		 * the user's balance is short; calls `show` straight away otherwise.
+		 * This is the earliest point in the whole upload flow where Media's
+		 * own code runs (before any Safecloud/upload activity even starts),
+		 * which is what makes the check meaningful here instead of only at
+		 * the later draft-create POST (see Media::checkUploadFeeBalance()
+		 * for that server-side safety net).
+		 * @method _checkFeeThenShow
+		 * @param {String} kind "video" | "audio" | "photo"
+		 * @param {Function} show Called once the upload is allowed to proceed.
+		 */
+		_checkFeeThenShow: function (kind, show) {
+			var tool = this;
+			Q.Media.checkUploadFee(kind, function (allowed, fee, balance) {
+				if (allowed) { return show(); }
+				Q.Media.buyMissingCredits(fee.amount - (balance || 0), show, function () {
+					Q.handle(tool.state.onError, tool, [new Error(
+						(tool.text.upload || {}).NeedMoreCredits
+						|| "You need more credits to start this upload."
+					)]);
+				});
+			});
 		},
 
 		/**

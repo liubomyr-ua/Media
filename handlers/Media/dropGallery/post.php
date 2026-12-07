@@ -142,6 +142,12 @@ function Media_dropGallery_post($params = array())
 		$gallery = _Media_dropGallery_publish(
 			$publisherId, $streamName, $params, $categories, $priceGallery, $visibility
 		);
+		if (!$gallery) {
+			// needPayment/needCredits slots already set below — same
+			// early-return shape as Media/dropVideo/post.php.
+			Q_Response::setSlot('stream', false);
+			return;
+		}
 		Q_Response::setSlot('result', true);
 		Q_Response::setSlot('stream', $gallery->exportArray());
 		return;
@@ -163,6 +169,14 @@ function Media_dropGallery_post($params = array())
 
 	// CREATE GALLERY + FIRST PHOTO
 	$gallery = _Media_dropGallery_createDraft($publisherId, $params);
+	if (!$gallery) {
+		// needPayment/needCredits slots already set below — same
+		// early-return shape as Media/dropVideo/post.php. The fee is
+		// per-gallery (checked once here), not per-photo — add-photo calls
+		// (the other branch above) never re-check it.
+		Q_Response::setSlot('stream', false);
+		return;
+	}
 	$photo = _Media_dropGallery_createPhoto($gallery, $params);
 	Q_Response::setSlot('result', true);
 	Q_Response::setSlot('stream', $gallery->exportArray());
@@ -191,6 +205,17 @@ function _Media_dropGallery_visibility($visibility)
  */
 function _Media_dropGallery_createDraft($publisherId, $params)
 {
+	$user = Users::loggedInUser(true);
+	if (!Media::checkUploadFeeBalance('photo', $user->id)) {
+		$fee = Media::uploadFee('photo');
+		Q_Response::setSlot('result', 'needPayment');
+		Q_Response::setSlot('needCredits', array(
+			'amount' => $fee['amount'] - Assets_Credits::amount(null, $user->id),
+			'currency' => $fee['currency']
+		));
+		return null;
+	}
+
 	$title = trim((string) Q::ifset($params, 'title', ''));
 	if ($title === '') {
 		$title = 'Untitled Gallery';
@@ -331,6 +356,20 @@ function _Media_dropGallery_publish($publisherId, $streamName, $params, $categor
 	}
 
 	$wasDraft = (bool) $gallery->getAttribute('draft');
+
+	if ($wasDraft) {
+		try {
+			Media::chargeUploadFee('photo', $user->id, $publisherId, $streamName);
+		} catch (Assets_Exception_NotEnoughCredits $e) {
+			$fee = Media::uploadFee('photo');
+			Q_Response::setSlot('result', 'needPayment');
+			Q_Response::setSlot('needCredits', array(
+				'amount' => $e->missing,
+				'currency' => $fee['currency']
+			));
+			return null;
+		}
+	}
 
 	$title = trim((string) Q::ifset($params, 'title', ''));
 	if ($title !== '') {

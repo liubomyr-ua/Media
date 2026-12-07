@@ -149,34 +149,43 @@
 				if (!state.action) {
 					return;
 				}
-				Q.req(state.action, ["result", "stream"], function (err, response) {
-					var msg = Q.firstErrorMessage(err, response && response.errors);
-					if (msg) {
-						Q.handle(state.onError, tool, [new Error(msg)]);
-						return;
-					}
-					var stream = Q.getObject(["slots", "stream"], response);
-					if (!stream) { return; }
-					tool.draftStream = stream;
-					tool.onSiteUrl = stream.url;
-					tool.formTool.setLinks(tool.onSiteUrl, tool.standaloneUrl);
+				(function createDraft() {
+					Q.req(state.action, ["result", "stream"], function (err, response) {
+						var msg = Q.firstErrorMessage(err, response && response.errors);
+						if (msg) {
+							Q.handle(state.onError, tool, [new Error(msg)]);
+							return;
+						}
+						// See Media/videoUpload.js's own identical
+						// needPayment race-condition handling here.
+						if (Q.getObject(["slots", "result"], response) === "needPayment") {
+							var needCredits = Q.getObject(["slots", "needCredits"], response) || {};
+							Q.Media.buyMissingCredits(needCredits.amount, createDraft);
+							return;
+						}
+						var stream = Q.getObject(["slots", "stream"], response);
+						if (!stream) { return; }
+						tool.draftStream = stream;
+						tool.onSiteUrl = stream.url;
+						tool.formTool.setLinks(tool.onSiteUrl, tool.standaloneUrl);
 
-					// No auto-captured frame exists for audio — let the
-					// creator upload real cover art now that the backing
-					// draft stream exists (enableCoverPicker needs a real
-					// publisherId/streamName to save the icon against).
-					if (tool.formTool.enableCoverPicker) {
-						tool.formTool.enableCoverPicker(stream.publisherId, stream.name);
-					}
-				}, {
-					method: "post",
-					fields: {
-						title: defaultTitle,
-						manifest: JSON.stringify(manifest),
-						rootKey: rootKey,
-						audioDuration: tool.audioDuration
-					}
-				});
+						// No auto-captured frame exists for audio — let the
+						// creator upload real cover art now that the backing
+						// draft stream exists (enableCoverPicker needs a real
+						// publisherId/streamName to save the icon against).
+						if (tool.formTool.enableCoverPicker) {
+							tool.formTool.enableCoverPicker(stream.publisherId, stream.name);
+						}
+					}, {
+						method: "post",
+						fields: {
+							title: defaultTitle,
+							manifest: JSON.stringify(manifest),
+							rootKey: rootKey,
+							audioDuration: tool.audioDuration
+						}
+					});
+				})();
 			});
 		},
 
@@ -215,6 +224,17 @@
 					if (msg) {
 						tool.formTool.showError(msg);
 						Q.handle(state.onError, tool, [new Error(msg)]);
+						return;
+					}
+					// See Media/videoUpload.js's own publish()'s identical
+					// needPayment handling.
+					if (Q.getObject(["slots", "result"], response) === "needPayment") {
+						var needCredits = Q.getObject(["slots", "needCredits"], response) || {};
+						Q.Media.buyMissingCredits(needCredits.amount, function () {
+							tool.publish(fields);
+						}, function () {
+							tool.formTool.setSaving(false);
+						});
 						return;
 					}
 					var stream = Q.getObject(["slots", "stream"], response);

@@ -825,6 +825,75 @@ abstract class Media
 	}
 
 	/**
+	 * Reads the configured per-upload fee for a given content kind, charged
+	 * once on first Publish (see Media::chargeUploadFee()). Config shape
+	 * mirrors Media.clip.createCost/Media.episode.payment.
+	 *
+	 * @method uploadFee
+	 * @static
+	 * @param {string} $kind One of "video", "audio", "photo"
+	 * @return {array} {enabled, amount, currency}
+	 */
+	static function uploadFee($kind)
+	{
+		return Q_Config::get("Media", "uploading", "fee", $kind, array(
+			'enabled' => false,
+			'amount' => 0,
+			'currency' => 'credits'
+		));
+	}
+
+	/**
+	 * Read-only check: does this user currently have enough credits to cover
+	 * the configured upload fee for $kind? Used as a server-side safety net
+	 * at draft-create time — the primary gate is the client-side pre-flight
+	 * check before a drop zone accepts a file at all. Always true when the
+	 * fee is disabled or zero.
+	 *
+	 * @method checkUploadFeeBalance
+	 * @static
+	 * @param {string} $kind One of "video", "audio", "photo"
+	 * @param {string} $userId
+	 * @return {boolean}
+	 */
+	static function checkUploadFeeBalance($kind, $userId)
+	{
+		$fee = self::uploadFee($kind);
+		if (empty($fee['enabled']) || empty($fee['amount'])) {
+			return true;
+		}
+		return Assets_Credits::amount(null, $userId) >= $fee['amount'];
+	}
+
+	/**
+	 * Charges the configured upload fee for $kind, if enabled. Meant to be
+	 * called once, on first Publish of a draft (never on a later re-save —
+	 * callers gate this on their own $wasDraft flag). No-op when the fee is
+	 * disabled or zero. Lets Assets_Exception_NotEnoughCredits propagate for
+	 * the caller to catch (mirrors Media_clip_chargeForWatching()).
+	 *
+	 * @method chargeUploadFee
+	 * @static
+	 * @param {string} $kind One of "video", "audio", "photo"
+	 * @param {string} $userId
+	 * @param {string} $publisherId
+	 * @param {string} $streamName
+	 * @throws {Assets_Exception_NotEnoughCredits}
+	 */
+	static function chargeUploadFee($kind, $userId, $publisherId, $streamName)
+	{
+		$fee = self::uploadFee($kind);
+		if (empty($fee['enabled']) || empty($fee['amount'])) {
+			return;
+		}
+		Assets_Credits::spend(null, $fee['amount'], "MediaUploadFee", $userId, array(
+			'toPublisherId' => $publisherId,
+			'toStreamName' => $streamName,
+			'kind' => $kind
+		));
+	}
+
+	/**
 	 * Most-viewed Media/episode streams, ranked by a time-decayed score
 	 * computed from streams_metrics — one row per (userId, publisherId,
 	 * streamName) ever, with updatedTime refreshed on every watch tick (see
