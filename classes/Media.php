@@ -886,9 +886,15 @@ abstract class Media
 		if (empty($fee['enabled']) || empty($fee['amount'])) {
 			return;
 		}
+		// This is a tax on uploading, not a payment to the stream's own
+		// publisher -- for a personal upload, $publisherId is $userId, and
+		// passing that as toPublisherId would make spend() credit the same
+		// stream it just debited, netting +amount instead of -amount. Let
+		// toPublisherId default to the community (mirrors the 'withdrawal'
+		// reason in Assets/creditsWithdraw/post.php); keep streamName only
+		// as ledger metadata.
 		Assets_Credits::spend(null, $fee['amount'], "MediaUploadFee", $userId, array(
-			'toPublisherId' => $publisherId,
-			'toStreamName' => $streamName,
+			'streamName' => $streamName,
 			'kind' => $kind
 		));
 	}
