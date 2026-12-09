@@ -1093,9 +1093,21 @@
                             clipItemCon.appendChild(clipItemTitle);
 
                             clipItemCon.addEventListener('click', function () {
-                                tool.videoTool.state.clipStart = null;
-                                tool.videoTool.state.clipEnd = null;
-                                tool.videoTool.setCurrentPosition(clipDataObject.clipStart);
+                                var videoTool = tool.videoTool;
+                                if (videoTool) {
+                                    videoTool.state.clipStart = null;
+                                    videoTool.state.clipEnd = null;
+                                    if (typeof videoTool.setCurrentPosition === 'function') {
+                                        // Q/video — takes milliseconds.
+                                        videoTool.setCurrentPosition(clipDataObject.clipStart);
+                                    } else if (typeof videoTool.seek === 'function') {
+                                        // Safecloud/video has no setCurrentPosition — its
+                                        // seek() just sets the native <video>'s currentTime
+                                        // (in seconds), which the browser/service worker
+                                        // already resolves to the right HLS segment on its own.
+                                        videoTool.seek(clipDataObject.clipStart / 1000);
+                                    }
+                                }
 
                                 var clipId = clipDataObject.clipStream.fields.name.split('/').pop();
                                 var url = Q.url('clip/' + (clipDataObject.clipStream.fields.publisherId ? clipDataObject.clipStream.fields.publisherId + '/' : '') + clipId);
