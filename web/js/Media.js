@@ -74,6 +74,10 @@
 			css: "{{Media}}/css/tools/clipSearch.css",
 			text: ["Streams/content", "Media/content"]
 		},
+		"Media/categories": {
+			js: "{{Media}}/js/tools/categories.js",
+			css: "{{Media}}/css/tools/categories.css"
+		},
 		"Media/episode": {
 			js: "{{Media}}/js/tools/episode.js",
 			css: "{{Media}}/css/tools/episode.css"

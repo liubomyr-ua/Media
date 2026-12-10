@@ -979,6 +979,72 @@ abstract class Media
 		return $rows ?: array();
 	}
 
+	/**
+	 * The bare "categories" attribute values currently carried by at least
+	 * one Media/episode, most-used first — powers the Media/categories
+	 * tool's pills bar. Every Media/episode gets auto-related to this
+	 * shared, platform-wide "Streams/search/all" hub per its "categories"
+	 * attribute (see the "syncRelations" config on Media/episode +
+	 * registerRelations() call in Media/scripts/Media/0.4.4-Streams.sql.php),
+	 * so this is one query against that hub's relations rather than a scan
+	 * of every episode. The categories attribute an episode actually
+	 * carries is a bare LEAF interest name chosen in the upload form (e.g.
+	 * "Travel Blogging", not a taxonomy's top-level group name), so this
+	 * list is whichever bare values currently have at least one related
+	 * episode, not a fixed taxonomy.
+	 *
+	 * Cached (APC/APCu, same community-wide result for every visitor and
+	 * every page the tool is embedded on) since it's a GROUP BY aggregate
+	 * over Streams_RelatedTo — cheap on its own, but not something that
+	 * needs to re-run on every single page load everywhere the tool
+	 * appears. Falls back to running it uncached if Q_Cache isn't
+	 * connected (see Q_Cache::connected()).
+	 * @method categoryList
+	 * @static
+	 * @param {integer} [$limit=20]
+	 * @return {array} Bare category name strings, most-used first.
+	 */
+	static function categoryList($limit = 20)
+	{
+		$limit = (int)$limit;
+		$cacheKey = "Media/categoryList/$limit";
+		$categoryList = Q_Cache::get($cacheKey, null, $found);
+		if ($found) {
+			return $categoryList;
+		}
+
+		$categoryList = array();
+		try {
+			$hub = Streams::fetchOne('Streams', 'Streams', 'Streams/search/all', true);
+			if ($hub) {
+				// fetchAll(), not fetchDbRows() -- this is an aggregate
+				// GROUP BY report, not real Streams_RelatedTo rows, and
+				// fetchDbRows() unconditionally tries to construct a
+				// Streams_RelatedTo model object per row via
+				// Db_Row::init(), which throws the moment the select list
+				// doesn't carry every one of that model's primary-key
+				// columns.
+				$rows = Streams_RelatedTo::select('type, COUNT(*) as cnt')
+					->where(array(
+						'toPublisherId' => $hub->publisherId,
+						'toStreamName'  => $hub->name,
+						'type LIKE '    => 'attribute/categories=%'
+					))
+					->groupBy('type')
+					->orderBy('cnt', false)
+					->limit($limit)
+					->fetchAll(PDO::FETCH_ASSOC);
+				$prefixLen = strlen('attribute/categories=');
+				foreach ($rows as $row) {
+					$categoryList[] = substr($row['type'], $prefixLen);
+				}
+			}
+		} catch (Exception $e) {}
+
+		Q_Cache::set($cacheKey, $categoryList, 300);
+		return $categoryList;
+	}
+
 	static $columns = array();
 	static $options = array();
 }
