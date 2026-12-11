@@ -55,8 +55,21 @@
     Q.Tool.define("Media/clip/search", function(options) {
         var tool = this;
 
+        // A server-rendered Media/categories tool (see this tool's own
+        // tool.php "categories" option) may already be sitting in
+        // tool.element, already activated by the page's own initial
+        // Q.activate() -- detach it before wiping tool.element below so
+        // the wipe doesn't tear it down, then buildUI() reinserts this
+        // same node (not a clone, so its already-wired behavior survives
+        // the move) right after the title once the new template is in place.
+        var categoriesSlot = tool.element.querySelector('.Media_clip_search_categories_slot');
+        if (categoriesSlot && categoriesSlot.parentNode === tool.element) {
+            tool.element.removeChild(categoriesSlot);
+        }
+        tool.categoriesSlot = categoriesSlot;
+
         tool.element.innerHTML = '';
-        
+
 
         // Named separately from the debounced wrapper below so the Enter-key
         // handler in buildUI() can trigger a search immediately (bypassing
@@ -205,6 +218,17 @@
                 container.className = 'Media_clip_search Media_clip_search_layout_' + state.layout;
                 container.innerHTML = html;
                 tool.element.appendChild(container);
+
+                if (tool.categoriesSlot) {
+                    var titleEl = container.querySelector('.Media_clip_search_title');
+                    if (titleEl && titleEl.parentNode) {
+                        titleEl.parentNode.insertBefore(tool.categoriesSlot, titleEl.nextSibling);
+                    } else {
+                        // searchBarOnly layout has no title to put it
+                        // after -- put it at the very top instead.
+                        container.insertBefore(tool.categoriesSlot, container.firstChild);
+                    }
+                }
 
                 var searchInput = container.querySelector('.Media_clip_search_input_field');
                 var searchIcon = container.querySelector('.Media_clip_search_icons_search');
