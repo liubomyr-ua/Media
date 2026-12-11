@@ -421,6 +421,374 @@ abstract class Media
 		return implode(":", $items);
 	}
 
+	/**
+	 * Path to the file holding a Safecloud video's manifest + rootKey.
+	 *
+	 * The full manifest (including its bindingProof signature/publicKey,
+	 * serialized as verbose per-byte objects) is far larger than the 1023-
+	 * character hard limit on Streams_Stream::$attributes
+	 * (Base_Streams_Stream::beforeSet_attributes()), so it can't be stored
+	 * directly on the stream. Only a tiny reference (source + rootCid) lives
+	 * on the stream's "video" attribute; the actual manifest + rootKey live
+	 * in a file keyed by rootCid, read back by Media/clip/response/column.php
+	 * and handed to the client via script data for that one page — the
+	 * same pattern already used for AI transcript files in that same file.
+	 * @method safecloudVideoFile
+	 * @static
+	 * @param {string} $rootCid
+	 * @return {string}
+	 */
+	static function safecloudVideoFile($rootCid)
+	{
+		return APP_FILES_DIR . DS . 'Media' . DS . 'safecloud' . DS . "{$rootCid}.json";
+	}
+
+	/**
+	 * @method safecloudVideoWrite
+	 * @static
+	 * @param {string} $rootCid
+	 * @param {array} $manifest
+	 * @param {string} $rootKey
+	 */
+	static function safecloudVideoWrite($rootCid, $manifest, $rootKey)
+	{
+		$file = self::safecloudVideoFile($rootCid);
+		$dir = dirname($file);
+		if (!is_dir($dir)) {
+			mkdir($dir, 0755, true);
+		}
+		file_put_contents($file, Q::json_encode(array(
+			'manifest' => $manifest,
+			'rootKey' => $rootKey
+		)));
+	}
+
+	/**
+	 * @method safecloudVideoRead
+	 * @static
+	 * @param {string} $rootCid
+	 * @return {array|null} {manifest, rootKey} or null if not found/unreadable
+	 */
+	static function safecloudVideoRead($rootCid)
+	{
+		$file = self::safecloudVideoFile($rootCid);
+		if (!$rootCid || !is_file($file)) {
+			return null;
+		}
+		$json = file_get_contents($file);
+		$data = $json ? json_decode($json, true) : null;
+		return $data ?: null;
+	}
+
+	/**
+	 * Updates just the teaserCapability field of an existing safecloud
+	 * video's on-disk file, preserving its manifest/rootKey — used for the
+	 * "watch 15 seconds before signing in" feature. The capability itself
+	 * (a grant-based, time-range-limited decryption capability — see
+	 * Safecloud's Client/createShareLink.js teaser mode and
+	 * Client/grant.js) is computed client-side, in the creator's own
+	 * browser at save time (it needs the rootKey, which the server never
+	 * holds in memory outside a page load), and posted here for storage —
+	 * this never touches the rootKey itself.
+	 * @method safecloudTeaserWrite
+	 * @static
+	 * @param {string} $rootCid
+	 * @param {array|null} $teaserCapability Pass null to remove/disable the teaser.
+	 */
+	static function safecloudTeaserWrite($rootCid, $teaserCapability)
+	{
+		$file = self::safecloudVideoFile($rootCid);
+		if (!$rootCid || !is_file($file)) {
+			return;
+		}
+		$data = self::safecloudVideoRead($rootCid) ?: array();
+		if ($teaserCapability) {
+			$data['teaserCapability'] = $teaserCapability;
+		} else {
+			unset($data['teaserCapability']);
+		}
+		file_put_contents($file, Q::json_encode($data));
+	}
+
+	/**
+	 * Path to a per-viewer shared clip's own grant-based capability file —
+	 * separate from safecloudVideoFile() (keyed by rootCid, shared by every
+	 * viewer) because a clip's capability is scoped to one specific
+	 * (clipPublisherId, clipStreamName) "Media/clip" stream: each viewer who
+	 * shares a clip of the same episode gets their own range and their own
+	 * capability, and "at most one clip per user per video" (enforced in
+	 * Media_clip_post via a relation lookup) is exactly what keeps this
+	 * naturally 1:1 with that viewer's own clip stream.
+	 * @method safecloudClipCapabilityFile
+	 * @static
+	 * @param {string} $clipPublisherId
+	 * @param {string} $clipStreamName
+	 * @return {string}
+	 */
+	static function safecloudClipCapabilityFile($clipPublisherId, $clipStreamName)
+	{
+		return APP_FILES_DIR . DS . 'Media' . DS . 'safecloud' . DS . 'clips' . DS
+			. Q_Utils::splitId($clipPublisherId) . DS
+			. Q_Utils::normalize($clipStreamName) . '.json';
+	}
+
+	/**
+	 * @method safecloudClipCapabilityWrite
+	 * @static
+	 * @param {string} $clipPublisherId
+	 * @param {string} $clipStreamName
+	 * @param {array} $capability Grant-based capability limited to the
+	 *   clip's own [clipStart, clipEnd) range — see
+	 *   Q.Safecloud.Client.createShareLink's teaser mode (a clip is just a
+	 *   teaser with an arbitrary, viewer-chosen range instead of always
+	 *   starting at 0), computed client-side since only a viewer who
+	 *   already holds the episode's rootKey (i.e. has paid/it's free) can
+	 *   compute one.
+	 */
+	static function safecloudClipCapabilityWrite($clipPublisherId, $clipStreamName, $capability)
+	{
+		$file = self::safecloudClipCapabilityFile($clipPublisherId, $clipStreamName);
+		$dir = dirname($file);
+		if (!is_dir($dir)) {
+			mkdir($dir, 0755, true);
+		}
+		file_put_contents($file, Q::json_encode($capability));
+	}
+
+	/**
+	 * @method safecloudClipCapabilityRead
+	 * @static
+	 * @param {string} $clipPublisherId
+	 * @param {string} $clipStreamName
+	 * @return {array|null}
+	 */
+	static function safecloudClipCapabilityRead($clipPublisherId, $clipStreamName)
+	{
+		$file = self::safecloudClipCapabilityFile($clipPublisherId, $clipStreamName);
+		if (!is_file($file)) {
+			return null;
+		}
+		$json = file_get_contents($file);
+		$data = $json ? json_decode($json, true) : null;
+		return $data ?: null;
+	}
+
+	/**
+	 * @method safecloudClipCapabilityDelete
+	 * @static
+	 * @param {string} $clipPublisherId
+	 * @param {string} $clipStreamName
+	 */
+	static function safecloudClipCapabilityDelete($clipPublisherId, $clipStreamName)
+	{
+		$file = self::safecloudClipCapabilityFile($clipPublisherId, $clipStreamName);
+		if (is_file($file)) {
+			unlink($file);
+		}
+	}
+
+	/**
+	 * Deletes the server's own copy of a Safecloud video's manifest/rootKey.
+	 * This is the one thing that actually enforces "delete this video" —
+	 * Safecloud has no mechanism for an owner to instruct every Drop that
+	 * might be caching a rootCid's ciphertext to erase it (Drops only ever
+	 * evict passively, by their own local storage pressure); once this file
+	 * is gone, any ciphertext still sitting on some Drop is unrecoverable
+	 * without the key this app just discarded — permanently undecryptable,
+	 * even though the raw bytes may not be physically erased everywhere.
+	 * @method safecloudVideoDelete
+	 * @static
+	 * @param {string} $rootCid
+	 */
+	static function safecloudVideoDelete($rootCid)
+	{
+		$file = self::safecloudVideoFile($rootCid);
+		if ($rootCid && is_file($file)) {
+			unlink($file);
+		}
+	}
+
+	/**
+	 * Deletes a Media/episode (or Media/clip) stream created via Safecloud
+	 * upload — the "Delete video" action, shared by two entry points that
+	 * each reuse whichever POST action their own page already talks to
+	 * (Media/dropVideo's "deleteVideo" slot for the upload form, still on a
+	 * fresh draft; Media/episodeEdit's "deleteVideo" slot for the edit
+	 * page, on an already-published episode) rather than a standalone
+	 * route of its own.
+	 *
+	 * Discards the server's own copy of the Safecloud manifest/rootKey (see
+	 * safecloudVideoDelete()'s own doc comment for why that's the actual
+	 * enforcement here), then hard-deletes the stream itself via
+	 * Streams::remove() — not the softer close() used by
+	 * Media/channel/delete.php and Media/feed/delete.php — since the intent
+	 * is to actually free things up (relations, messages, the uploads
+	 * directory), not leave a closed stream around for subscribers who
+	 * might still want its last messages.
+	 * @method deleteEpisode
+	 * @static
+	 * @param {string} $publisherId
+	 * @param {string} $streamName
+	 * @param {Users_User} $user The logged-in user requesting the delete
+	 * @throws {Users_Exception_NotAuthorized} If $user isn't the publisher or a community admin
+	 */
+	static function deleteEpisode($publisherId, $streamName, $user)
+	{
+		$episode = Streams_Stream::fetch($user->id, $publisherId, $streamName, true);
+
+		$adminLabels = Q_Config::get('Users', 'communities', 'admins', null);
+		if ($publisherId != $user->id
+		&& !(bool) Users::roles(null, $adminLabels, array(), $user->id)) {
+			throw new Users_Exception_NotAuthorized();
+		}
+
+		$video = $episode->getAttribute('video');
+		$rootCid = Q::ifset($video, 'rootCid', null);
+		if ($rootCid) {
+			self::safecloudVideoDelete($rootCid);
+		}
+
+		Streams::remove($publisherId, array($streamName));
+	}
+
+	/**
+	 * Computes the one-time-purchase payment status of a Media/episode
+	 * stream for a given viewer, reading prices straight off the stream's
+	 * own "payment" attribute (never off current config — see
+	 * Media.episode.paymentMechanism's docs: config only shapes new
+	 * uploads, playback always reads each episode's saved attribute).
+	 *
+	 * "paidSoFar" and "fullyPaid" come from Assets_Credits::getPaymentsInfo(),
+	 * which sums ALL credit payments the viewer has made toward this stream
+	 * regardless of reason — so a one-time "EpisodeAccess" purchase and
+	 * accrued "WatchPaidEpisode" per-minute charges both count toward the
+	 * same total, and cumulative per-minute payments that reach the full
+	 * price make fullyPaid become true on their own, with no separate
+	 * "unlocked" flag anywhere.
+	 *
+	 * @method episodePaymentStatus
+	 * @static
+	 * @param {Streams_Stream} $stream
+	 * @param {string|null} $userId Logged-in viewer's id, or null if not logged in
+	 * @return {array} {perStreamAmount, perMinuteAmount, currency, paidSoFar, remaining, fullyPaid, isOwner}
+	 */
+	static function episodePaymentStatus($stream, $userId = null)
+	{
+		$payment = $stream->getAttribute('payment');
+		$perStreamAmount = floatval(Q::ifset($payment, 'amount', 0));
+		$perMinuteAmount = floatval(Q::ifset($payment, 'perMinute', 0));
+		$currency = Q::ifset($payment, 'currency', 'credits');
+
+		$isOwner = $userId && $userId === $stream->publisherId;
+		$paidSoFar = 0;
+		$fullyPaid = $isOwner || $perStreamAmount <= 0;
+
+		if (!$isOwner && $perStreamAmount > 0 && $userId) {
+			$info = Assets_Credits::getPaymentsInfo($userId, array(
+				'publisherId' => $stream->publisherId,
+				'streamName' => $stream->name
+			));
+			$paidSoFar = floatval(Q::ifset($info, 'conclusion', 'amount', 0));
+			$fullyPaid = !empty(Q::ifset($info, 'conclusion', 'fullyPaid', false));
+		}
+
+		// Estimate only — the actual charge (Assets::pay(), via Assets/pay)
+		// independently applies any discounts at charge time, so this can be
+		// a slight over-estimate for a user with a referral/inviter discount;
+		// good enough for what's just a displayed "how much is left" label.
+		$remaining = $fullyPaid ? 0 : max(0, $perStreamAmount - $paidSoFar);
+
+		return array(
+			'perStreamAmount' => $perStreamAmount,
+			'perMinuteAmount' => $perMinuteAmount,
+			'currency' => $currency,
+			'paidSoFar' => $paidSoFar,
+			'remaining' => $remaining,
+			'fullyPaid' => $fullyPaid,
+			'isOwner' => $isOwner
+		);
+	}
+
+	/**
+	 * Most-viewed Media/episode streams, ranked by a time-decayed score
+	 * computed from streams_metrics — one row per (userId, publisherId,
+	 * streamName) ever, with updatedTime refreshed on every watch tick (see
+	 * Streams.Metrics client-side and Streams_metrics_post()). Since that
+	 * table has no per-event log, this necessarily measures "how recently
+	 * each distinct logged-in viewer engaged," not raw play count — a
+	 * viewer who rewatched 10 times this week contributes the same as one
+	 * who watched once. Anonymous viewers are never recorded at all, by
+	 * streams_metrics' own write path (Streams_metrics_post() returns
+	 * immediately for a logged-out request).
+	 *
+	 * Score = SUM over distinct viewers of 0.5^(daysSinceLastWatch / halfLifeDays)
+	 * — a viewer active today contributes 1.0, one active $halfLifeDays ago
+	 * contributes 0.5, continuously decaying rather than a hard cutoff at
+	 * $windowDays (which $windowDays still bounds, just as a query-size
+	 * limit, not the actual ranking signal).
+	 *
+	 * Results are scoped to episodes currently related to $episodesStream
+	 * under one of $relationType — joined against Streams_RelatedTo, the
+	 * same relation an episode gets when it's posted (see
+	 * Streams_create_Media_episode.php for 'Media/episode', and
+	 * Media_YoutubeClipGenerator for 'Media/episode/youtube'). Without this
+	 * join, the ranking would match s.type='Media/episode' rows from any
+	 * publisher/hub in the whole install, not just this community's own
+	 * listing — pass an array to rank several relation types (e.g. both
+	 * platform uploads and YouTube imports) together in one list.
+	 * @method mostViewedEpisodes
+	 * @static
+	 * @param {Streams_Stream} $episodesStream The hub stream episodes are
+	 *   related to under $relationType (e.g. the community's Media/episodes
+	 *   stream).
+	 * @param {string|array} [$relationType='Media/episode'] One relation
+	 *   type, or an array of them, to match against Streams_RelatedTo.type.
+	 * @param {integer} [$limit=10]
+	 * @param {integer} [$windowDays=30] Only consider viewer activity at least
+	 *   this recent — purely a bound on how much of the table to scan;
+	 *   the decay curve (not this cutoff) is what actually shapes the ranking.
+	 * @param {float} [$halfLifeDays=5] How many days until a viewer's
+	 *   contribution to a stream's score halves.
+	 * @return {array} Each: {publisherId, streamName, score}, ordered by
+	 *   score descending. Empty array if nothing qualifies.
+	 */
+	static function mostViewedEpisodes(
+		$episodesStream, $relationType = 'Media/episode',
+		$limit = 10, $windowDays = 30, $halfLifeDays = 5
+	)
+	{
+		$limit = (int)$limit;
+		$windowDays = (int)$windowDays;
+		$halfLifeDays = (float)$halfLifeDays;
+		$relationTypes = is_array($relationType) ? $relationType : array($relationType);
+
+		$rows = Streams_Metrics::select(
+			"m.publisherId, m.streamName, "
+			. "SUM(POW(0.5, DATEDIFF(NOW(), m.updatedTime) / $halfLifeDays)) score",
+			'm'
+		)->join(Streams_Stream::table(true, 's'), array(
+			's.publisherId' => 'm.publisherId',
+			's.name' => 'm.streamName'
+		))->join(Streams_RelatedTo::table(true, 'r'), array(
+			'r.fromPublisherId' => 'm.publisherId',
+			'r.fromStreamName' => 'm.streamName'
+		))->where(array(
+			'm.updatedTime' => new Db_Range(
+				new Db_Expression("NOW() - INTERVAL $windowDays DAY"), true, false, null
+			),
+			's.type' => 'Media/episode',
+			's.closedTime' => null,
+			'r.toPublisherId' => $episodesStream->publisherId,
+			'r.toStreamName' => $episodesStream->name,
+			'r.type' => $relationTypes
+		))->groupBy('m.publisherId, m.streamName')
+		  ->orderBy('score', false)
+		  ->limit($limit)
+		  ->fetchAll(PDO::FETCH_ASSOC);
+
+		return $rows ?: array();
+	}
+
 	static $columns = array();
 	static $options = array();
 }

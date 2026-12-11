@@ -96,6 +96,29 @@
                 'Streams/webpage': 'Media/presentation/webpage',
                 'Streams/question': 'Media/presentation/question'
             },
+            /**
+             * Per-visualizationType max width for AI-proposed inline cards
+             * (see _showInlineCard) -- each value is either a bare
+             * percentage string ("70%", applied as max-width so the card
+             * can use more of a wide screen instead of being capped at a
+             * fixed px width meant for compact single-focus cards) or a
+             * literal CSS declaration string ("max-width: 900px"). A type
+             * not listed here falls back to "default". Compact,
+             * single-focus types (stat/quote/profile/glossary/article) are
+             * intentionally left out so they keep the modest default width
+             * instead of being stretched to fill a large screen -- only
+             * multi-column/freeform layouts that actually benefit from
+             * extra horizontal room are listed explicitly.
+             */
+            cardSizing: {
+                'Media/card/slide':      '90%',
+                'Media/card/comparison': '70%',
+                'Media/visualization/graph': '95%',
+                'Media/visualization/table': '95%',
+                'Media/presentation/card/article': '50%',
+                'Q/card/article': '50%',
+                'default':               'max-width: 860px'
+            },
             animation: {
                 duration: 500
             },
@@ -303,16 +326,13 @@
             _initEphemerals: function (stream) {
                 var tool = this;
 
-                stream.onEphemeral('Media/presentation/graph/update').set(function (e) {
-                    if (e && e.action) {
-                        tool._updateGraph(e);
-                    }
-                }, tool);
-                stream.onEphemeral('Media/presentation/table/update').set(function (e) {
-                    if (e && e.action) {
-                        tool._updateTable(e);
-                    }
-                }, tool);
+                // graph/table ephemeral listeners (-> _updateGraph/
+                // _updateTable, both still defined but unused) removed --
+                // CardCommit no longer sends these ephemerals at all per
+                // explicit request (see its _ephemeralUpdate doc comment);
+                // graph/table now arrive the same way every other card
+                // type does, via the durable Media/presentation/card/show
+                // message below, handled by _applyByType -> _showInlineCard.
                 stream.onEphemeral('Media/presentation/reaction/burst').set(function (e) {
                     if (e && e.emoji) {
                         tool._showReaction(e.emoji);
@@ -491,6 +511,362 @@
             // ── Inline cards and generated tools ──────────────────────────────────
 
             /**
+             * Size an inline card per state.cardSizing (see its doc comment
+             * above for the config shape) -- two distinct modes:
+             *   - A bare percentage ("70%"): the card is scaled UNIFORMLY,
+             *     in EITHER direction, so it touches that percentage of the
+             *     viewport in whichever dimension binds first (like
+             *     object-fit:contain, but also scaling UP past 100% for
+             *     content smaller than the target -- see _fitCardToPercent).
+             *     A max-width alone can only ever shrink oversized content;
+             *     it leaves short content at its own small natural size.
+             *   - A literal CSS declaration ("max-width: 900px"): applied
+             *     as-is, a simple ceiling with no scaling -- content
+             *     smaller than this is left at its natural size. This is
+             *     presentation.css's shared .Media_presentation_card_screen
+             *     rule's old behavior, still the right choice for compact,
+             *     single-focus types that shouldn't be blown up to fill a
+             *     large screen.
+             * Must be called AFTER cardEl is attached to the document --
+             * percentage mode measures real rendered size, which a detached
+             * node doesn't have.
+             * @method _applyCardSizing
+             * @param {HTMLElement} cardEl
+             * @param {String} streamType
+             */
+            _applyCardSizing: function (cardEl, streamType) {
+                var tool = this;
+                var pct = tool._percentSizingFor(streamType);
+                if (pct != null) {
+                    tool._fitCardToPercent(cardEl, pct);
+                } else {
+                    var sizing = tool.state.cardSizing || {};
+                    var rule = sizing[streamType] || sizing['default'] || 'max-width: 860px';
+                    cardEl.style.cssText += ';' + rule;
+                    // Flat mode's rule (above) only ever constrains WIDTH
+                    // (max-width) -- nothing caps height, so sufficiently
+                    // long content (e.g. an article keyClaim far more
+                    // verbose than the "2-3 sentences" the schema asks
+                    // for) can still grow cardEl well past the viewport
+                    // vertically with no correction at all -- observed at
+                    // 984px tall against a 911px-tall window. Cap it
+                    // defensively regardless of what the rule said, with
+                    // scroll as the fallback rather than silently
+                    // overflowing off the bottom of the screen.
+                    cardEl.style.maxHeight = 'calc(100vh - 80px)';
+                    cardEl.style.overflowY = 'auto';
+                    // Flat mode has no scale to compute, but cardEl can
+                    // still visibly reflow after attach -- most commonly a
+                    // hero image (article, profile, quote...) whose box
+                    // settles a moment after the card itself appears,
+                    // making the card briefly look stretched/wrong-sized
+                    // before snapping to normal. _showInlineCard already
+                    // hid cardEl (visibility, not display/opacity -- stays
+                    // measurable) for exactly this -- wait for layout to
+                    // actually settle before revealing, same as percent
+                    // mode below, instead of showing it the instant it's
+                    // attached.
+                    //
+                    // Also wait for Media_presentation_transition_rise
+                    // (added to cardEl's className above) to actually
+                    // finish before revealing, and kill it via inline
+                    // style first -- its animation-fill-mode: forwards
+                    // keeps holding opacity/transform with top cascade
+                    // priority over ANY style (including inline) for as
+                    // long as it's "active", which with forwards is
+                    // indefinitely. Revealing while that hold is still in
+                    // effect (it plays for 0.4s, longer than
+                    // _whenSizeSettled's 120ms quiet window can easily
+                    // resolve in) would mean _revealScaledCard's own
+                    // opacity:0 reset gets silently overridden by
+                    // whatever the animation currently holds, exposing
+                    // the card mid-rise instead of a clean fade from 0.
+                    tool._whenSizeSettled(cardEl, function () {
+                        tool._whenAnimationSettled(cardEl, function () {
+                            cardEl.style.animation = 'none';
+                            // .Media_presentation_card_screen's static CSS
+                            // still has transform: translateY(-50%) (dead
+                            // leftover from an old top:50%-based centering
+                            // technique -- see _fitCardToPercent's own
+                            // comment on this). It's normally invisible
+                            // because Media_rise's animation-fill-mode:
+                            // forwards holds transform at a higher cascade
+                            // priority the whole time -- percent mode
+                            // happens to neutralize it as a side effect of
+                            // setting its OWN transform (scale(...)) right
+                            // after killing the animation above, but flat
+                            // mode has no scale to set, so without this it
+                            // falls straight through to that translateY
+                            // rule the instant the animation stops holding
+                            // the cascade -- an abrupt upward jump by half
+                            // the card's own height, right as it reveals.
+                            cardEl.style.transform = 'none';
+                            tool._revealScaledCard(cardEl);
+                        });
+                    });
+                }
+            },
+
+            /**
+             * Look up streamType in state.cardSizing and, if it's a bare
+             * percentage, return the number -- else null (flat CSS
+             * declaration, or nothing configured). Shared by
+             * _applyCardSizing and _showInlineCard, which needs to know
+             * this BEFORE cardEl is even attached (see _showInlineCard's
+             * pre-hide for percent-mode cards).
+             * @method _percentSizingFor
+             * @param {String} streamType
+             * @return {Number|null}
+             */
+            _percentSizingFor: function (streamType) {
+                var sizing = this.state.cardSizing || {};
+                var rule = sizing[streamType] || sizing['default'] || 'max-width: 860px';
+                var pctMatch = /^\s*(\d+(?:\.\d+)?)\s*%\s*$/.exec(rule);
+                return pctMatch ? parseFloat(pctMatch[1]) : null;
+            },
+
+            /**
+             * Uniformly scale cardEl ITSELF (via CSS transform, preserving
+             * aspect ratio -- background, padding, border-radius, shadow,
+             * content, all together as one unit) so its bounding box
+             * touches pct% of the viewport in whichever dimension binds
+             * first: shrinking it if naturally larger, growing it if
+             * naturally smaller. Never distorts aspect ratio (one scale
+             * factor for both axes), so the result is AT MOST pct% in one
+             * dimension and EXACTLY pct% in the other, not necessarily
+             * pct% of total area.
+             *
+             * An earlier version of this scaled an inner wrapper around
+             * cardEl's content instead of cardEl itself, then tried to
+             * make cardEl's fit-content sizing follow that wrapper's new
+             * size -- but left .Media_presentation_card_screen's
+             * max-width: 860px in place, which silently kept capping
+             * cardEl at 860px regardless, decoupling it from the
+             * (uncapped) wrapper and clipping/overflowing content grown
+             * past that cap. Scaling cardEl directly avoids needing that
+             * two-box relationship at all: clear the cap, measure cardEl's
+             * own true natural size, scale cardEl.
+             * @method _fitCardToPercent
+             * @param {HTMLElement} cardEl
+             * @param {Number} pct
+             */
+            _fitCardToPercent: function (cardEl, pct) {
+                var tool = this;
+                var frac = (pct || 0) / 100;
+                if (!frac) return;
+
+                // Percent mode replaces the flat cap entirely -- leaving it
+                // in place would clamp cardEl's natural size to 860px
+                // before this ever gets to measure or scale it. Using a
+                // large-but-FINITE value rather than 'none' matters here:
+                // 'none' was observed to change how width:fit-content
+                // resolves for cardEl's nested width:100%-ish children
+                // (.Media_presentation_hero etc.) -- they filled whatever
+                // width cardEl was allowed instead of shrinking to their
+                // real content's need, leaving a big empty gap next to a
+                // much narrower visible card. A large finite max-width
+                // keeps the same "clamp, don't remove" resolution path the
+                // old max-width: 860px rule used (which correctly shrank
+                // to content for anything narrower than 860px), just with
+                // enough room that it only ever acts as a safety ceiling.
+                cardEl.style.maxWidth = '10000px';
+
+                // Measuring right here would be too early for a card type
+                // whose own content renders asynchronously (e.g. a nested
+                // tool activation or template render inside cardEl that
+                // hasn't resolved yet) -- offsetWidth/offsetHeight would
+                // catch it still nearly-empty, computing an absurd
+                // compensating scale (a comparison card was observed
+                // scaling to 7.97x this way). Wait for the size to actually
+                // stop changing before trusting it.
+                tool._whenSizeSettled(cardEl, function () {
+                    var naturalW = cardEl.offsetWidth;
+                    var naturalH = cardEl.offsetHeight;
+                    // Reveal regardless of whether a valid scale comes out
+                    // of this -- cardEl was hidden (see _showInlineCard)
+                    // specifically to wait for scaling here, so any early
+                    // return below must still hand back control, or a
+                    // measurement edge case would leave the card invisible
+                    // forever instead of just unscaled.
+                    if (!naturalW || !naturalH) { tool._revealScaledCard(cardEl); return; }
+
+                    var targetW = window.innerWidth  * frac;
+                    var targetH = window.innerHeight * frac;
+                    var scale   = Math.min(targetW / naturalW, targetH / naturalH);
+                    if (!scale || !isFinite(scale)) { tool._revealScaledCard(cardEl); return; }
+
+                    tool._whenAnimationSettled(cardEl, function () {
+                        // .Media_presentation_transition_rise's @keyframes
+                        // animation (added to cardEl in _showInlineCard)
+                        // holds transform via animation-fill-mode:
+                        // forwards, which takes cascade priority over ANY
+                        // style rule -- inline included -- for as long as
+                        // it's considered active, which with "forwards" is
+                        // forever, not just during playback. Setting
+                        // transform while that hold is in effect is
+                        // silently ignored (Chrome DevTools flags this as
+                        // "Overridden by animation styles"). Killing the
+                        // animation via inline style first releases the
+                        // hold and hands transform back to the normal
+                        // cascade.
+                        //
+                        // cardEl's actual centering comes from its FLEX
+                        // parent (.Media_presentation_ai_tools:
+                        // display:flex; justify-content:center;
+                        // align-items:center) -- despite
+                        // .Media_presentation_card_screen also declaring
+                        // position:relative + transform:translateY(-50%) (a
+                        // leftover top:50%-based centering technique whose
+                        // top:50% half is commented out in
+                        // presentation.css, so it was never actually
+                        // centering anything; it was just as silently
+                        // overridden by Media_rise as our own transform
+                        // was, so it never visibly mattered before now).
+                        // Composing translateY(-50%) in here -- as an
+                        // earlier version of this did -- double-shifts the
+                        // card, since flex already centers its
+                        // untransformed box and this then moves it up by
+                        // another 50% of its own height on top of that.
+                        // scale() alone, with the default (center)
+                        // transform-origin, keeps the box centered on
+                        // whatever point flex already placed it at,
+                        // growing/shrinking symmetrically around it.
+                        cardEl.style.animation = 'none';
+                        cardEl.style.transform = 'scale(' + scale + ')';
+                        tool._revealScaledCard(cardEl);
+                    });
+                });
+            },
+
+            /**
+             * Fade cardEl in now that its final (scaled) size is set --
+             * paired with _showInlineCard hiding it (visibility: hidden,
+             * not opacity, which stays measurable) as soon as it's created
+             * for any percent-sized type, so the card never has a chance
+             * to flash at its wrong, unscaled size before this runs.
+             * Killing Media_rise's animation earlier already left opacity
+             * wherever that animation's "to" keyframe held it (1, in
+             * practice) rather than the animation's own "from" (0), so
+             * this explicitly sets a 0 starting point itself, then forces
+             * a paint (double rAF -- one isn't reliably enough for the
+             * browser to register the starting value before the next
+             * change, a well-known transition gotcha) before transitioning
+             * to visible/opaque, or the fade wouldn't visibly play at all.
+             * @method _revealScaledCard
+             * @param {HTMLElement} cardEl
+             */
+            _revealScaledCard: function (cardEl) {
+                cardEl.style.transition = 'none';
+                cardEl.style.opacity    = '0';
+                requestAnimationFrame(function () {
+                    requestAnimationFrame(function () {
+                        cardEl.style.visibility = 'visible';
+                        cardEl.style.transition = 'opacity 0.35s ease';
+                        cardEl.style.opacity    = '1';
+                    });
+                });
+            },
+
+            /**
+             * Call cb once el's size AND el's subtree stop changing
+             * (debounced via ResizeObserver + MutationObserver together),
+             * instead of assuming any single fixed delay is long enough
+             * for whatever async work el's content is still doing. Falls
+             * back to a fixed delay only if ResizeObserver isn't
+             * available at all.
+             *
+             * MutationObserver is not just a nice-to-have alongside
+             * ResizeObserver -- a card wrapper tool (e.g.
+             * Media/presentation/card/article) activates its INNER tool
+             * (Q/card/article) via its own Q.Template.render callback,
+             * which is itself async (Q.loadHandlebars + Q.Template.load,
+             * neither guaranteed synchronous even for an already-cached
+             * template). _showInlineCard's Q.activate(cardEl, {}, cb)
+             * callback -- which calls _applyCardSizing, the caller of
+             * this method -- fires as soon as the WRAPPER's constructor
+             * function call returns, which is BEFORE that nested async
+             * render has replaced cardEl's real content. If cardEl's
+             * premature (near-empty) size happens to stay unchanged for
+             * the ResizeObserver's own 120ms quiet window -- entirely
+             * possible if the nested render's callback is still a tick or
+             * two away -- this would lock in that WRONG early reading and
+             * reveal the card at it, before the real content (and its
+             * real size) ever arrives: observed as the card briefly
+             * appearing at some wrong/stretched size, then snapping to
+             * normal once the nested render actually lands. Watching for
+             * DOM mutations too catches that content swap directly,
+             * resetting the SAME quiet window, instead of hoping the
+             * resulting resize event happens to follow closely enough
+             * behind it.
+             * @method _whenSizeSettled
+             * @param {HTMLElement} el
+             * @param {Function} cb
+             */
+            _whenSizeSettled: function (el, cb) {
+                if (typeof ResizeObserver === 'undefined') {
+                    setTimeout(cb, 150);
+                    return;
+                }
+                var done = false;
+                var settleTimer = null;
+                var capTimer = null;
+                function bump() {
+                    clearTimeout(settleTimer);
+                    settleTimer = setTimeout(finish, 120);
+                }
+                function finish() {
+                    if (done) return;
+                    done = true;
+                    clearTimeout(settleTimer);
+                    clearTimeout(capTimer);
+                    ro.disconnect();
+                    if (mo) mo.disconnect();
+                    cb();
+                }
+                var ro = new ResizeObserver(bump);
+                ro.observe(el);
+                var mo = null;
+                if (typeof MutationObserver !== 'undefined') {
+                    mo = new MutationObserver(bump);
+                    mo.observe(el, { childList: true, subtree: true, attributes: true });
+                }
+                // Absolute cap in case something prevents either observer
+                // from ever settling (or firing at all) -- better to
+                // measure a possibly-still-growing size late than to hang
+                // forever and never apply any sizing.
+                capTimer = setTimeout(finish, 2000);
+            },
+
+            /**
+             * Call cb once none of el's CSS animations are still running or
+             * pending -- using the Web Animations API's per-animation
+             * .finished promise, not a guessed timeout, since
+             * animation-fill-mode: forwards means an animation stays
+             * "present" on the element indefinitely after it completes, so
+             * a naive style/attribute check can't distinguish "still
+             * playing" from "finished but held".
+             * @method _whenAnimationSettled
+             * @param {HTMLElement} el
+             * @param {Function} cb
+             */
+            _whenAnimationSettled: function (el, cb) {
+                if (typeof el.getAnimations !== 'function') {
+                    setTimeout(cb, 450);
+                    return;
+                }
+                var pending = el.getAnimations().filter(function (a) {
+                    return a.playState === 'running' || a.playState === 'pending';
+                });
+                if (!pending.length) {
+                    cb();
+                    return;
+                }
+                Promise.all(pending.map(function (a) {
+                    return a.finished.catch(function () {});
+                })).then(cb);
+            },
+
+            /**
              * Show an AI-proposed card or chart inline on the canvas.
              * streamType maps to a presentation wrapper tool.
              * visualizationData is passed as the tool's state (inline: true skips stream fetch).
@@ -503,7 +879,6 @@
                     tool.cardSwitchQueue.push({ args: Array.prototype.slice.call(arguments) });
                     return;
                 }
-                tool.pendingCardSwitching = true;
                 var displayTools = {
                     'Media/card/stat': 'Media/presentation/card/stat',
                     'Media/card/glossary': 'Media/presentation/card/glossary',
@@ -515,6 +890,12 @@
                     'Media/chart/line': 'Media/presentation/chart/line',
                     'Media/card/slide': 'Media/presentation/card/slide',
 			        'Media/card/map': 'Places/directions',
+                    // No Media/presentation/* wrapper for these -- unlike
+                    // the rest, they're used directly; _showInlineCard's
+                    // own classList additions below (sizing, entrance
+                    // animation) apply to their root element the same way.
+                    'Media/visualization/table': 'Q/visualization/table',
+                    'Media/visualization/graph': 'Q/visualization/graph',
                 };
                 var toolName = displayTools[streamType];
                 if (!toolName) return;
@@ -528,6 +909,21 @@
                     null, tool.prefix
                 );
                 cardEl.className += ' Media_ai_tool Media_presentation_screen Media_presentation_card_screen Media_presentation_transition_rise';
+                // Every card needs async measurement before its final,
+                // settled size is known -- without this, a card briefly
+                // appears and plays its entrance animation at whatever
+                // size it happens to have at attach time (wrong for a
+                // percent-sized card still waiting to be scaled; for a
+                // flat-sized card, still potentially wrong if content
+                // like a hero image reflows a moment after attach), then
+                // visibly snaps/stretches to the correct one shortly
+                // after. Hiding via visibility (not display:none, which
+                // would report 0 for offsetWidth/offsetHeight and break
+                // measurement, and not opacity, which the entrance
+                // animation is already driving) keeps it fully measurable
+                // while invisible; _applyCardSizing (percent OR flat mode)
+                // reveals it with its own fade-in once settled.
+                cardEl.style.visibility = 'hidden';
 
                 var prev = tool._currentForeground;
                 if (prev) {
@@ -546,9 +942,16 @@
 
                 function activateCardTool() {
                     console.log('aaaaaaa 3')
+                    tool.pendingCardSwitching = true;
                     Q.activate(cardEl, {}, function () {
                         var cardTool = tool._currentForegroundTool = this;
                         tool.aiToolsElement.appendChild(cardEl);
+                        // Must run AFTER attaching -- percent-based sizing
+                        // measures cardEl's rendered content, which has no
+                        // real layout size until it's actually in the
+                        // document (Q.activate above runs the card tool's
+                        // own constructor while cardEl is still detached).
+                        tool._applyCardSizing(cardEl, streamType);
                         //debugger
                         tool.pendingCardSwitching = false;
                         if (tool.cardSwitchQueue.length != 0) {
@@ -626,6 +1029,15 @@
 
             /**
              * Apply a graph update to the current graph tool, or activate one.
+             *
+             * UNUSED for now, per explicit request -- nothing calls this
+             * (the graph/table ephemeral listeners that used to are
+             * removed from _initEphemerals, and CardCommit no longer
+             * sends those ephemerals). graph/table are rebuilt fresh each
+             * time via _showInlineCard instead, like every other card
+             * type, since there's not yet a reliable way for the model to
+             * know what's actually on screen before deciding to mutate it
+             * in place. Left defined for when that's built.
              * @method _updateGraph
              */
             _updateGraph: function (data) {
@@ -645,6 +1057,14 @@
                 var el = Q.Tool.prepare('div', 'Q/visualization/graph', opts, null, tool.prefix);
                 el.className += ' Media_presentation_card_screen Media_presentation_transition_scale';
                 if (!el.id) el.id = 'Q_vis_graph_' + Date.now();
+                // See the matching pre-hide in _showInlineCard -- percent
+                // sizing needs an async measure-then-scale pass (see
+                // _fitCardToPercent), so without this, a percent-sized
+                // graph would flash at its wrong, unscaled size before
+                // snapping to the correct one a moment later.
+                if (tool._percentSizingFor('Media/visualization/graph') != null) {
+                    el.style.visibility = 'hidden';
+                }
                 var prev = tool._currentForeground;
                 if (prev) {
                     prev.classList.add('Media_presentation_leaving');
@@ -655,12 +1075,22 @@
                 Q.activate(el, function () {
                     var t = Q.Tool.from(el, 'Q/visualization/graph');
                     if (t) el._graphTool = t;
+                    // _showInlineCard is the only other place that calls
+                    // this -- graph/table build their own card element
+                    // directly instead of going through it, so without
+                    // this call here state.cardSizing's entry for
+                    // 'Media/visualization/graph' (if any) was never even
+                    // being looked up.
+                    tool._applyCardSizing(el, 'Media/visualization/graph');
                 });
             },
 
             /**
              * Apply a table update to the current table tool, or activate one.
              * Handles both flat array rows (legacy) and {image, cells} row objects (new format).
+             *
+             * UNUSED for now -- see the matching note on _updateGraph
+             * above; same reason, same disabled-pending-a-real-fix status.
              * @method _updateTable
              */
             _updateTable: function (data) {
@@ -707,6 +1137,10 @@
                 var el = Q.Tool.prepare('div', 'Q/visualization/table', opts, null, tool.prefix);
                 el.className += ' Media_presentation_card_screen Media_presentation_transition_scale';
                 if (!el.id) el.id = 'Q_vis_table_' + Date.now();
+                // See the matching pre-hide in _updateGraph/_showInlineCard.
+                if (tool._percentSizingFor('Media/visualization/table') != null) {
+                    el.style.visibility = 'hidden';
+                }
                 var prev = tool._currentForeground;
                 if (prev) {
                     prev.classList.add('Media_presentation_leaving');
@@ -717,6 +1151,12 @@
                 Q.activate(el, function () {
                     var t = Q.Tool.from(el, 'Q/visualization/table');
                     if (t) el._tableTool = t;
+                    // See the matching call in _updateGraph -- this tool
+                    // builds its own card element directly instead of
+                    // going through _showInlineCard, so without this,
+                    // state.cardSizing's entry for 'Media/visualization/table'
+                    // (if any) was never even being looked up.
+                    tool._applyCardSizing(el, 'Media/visualization/table');
                 });
             },
 
@@ -935,7 +1375,15 @@
                     'Media/presentation/reorder',
                     'Streams/gallery/query',
                     'Streams/gallery/pause',
-                    'Streams/gallery/resume'
+                    'Streams/gallery/resume',
+                    // Last AI-proposed card/chart/table/graph shown -- was
+                    // missing entirely, so NO card type (not just table/
+                    // graph) survived a late join or reconstruction before
+                    // this; _applyByType('Media/presentation/card/show')
+                    // now routes table/graph to _updateTable/_updateGraph
+                    // and everything else to _showInlineCard, same as the
+                    // live path.
+                    'Media/presentation/card/show'
                 ];
 
                 var CONTENT_STATE_TYPES = [
@@ -1088,6 +1536,15 @@
                             tool.show(instr.publisherId, instr.streamName);
                         } */
                         if (instr.visualizationData && instr.streamType) {
+                            // table/graph used to route to _updateTable/
+                            // _updateGraph (in-place widget update) here --
+                            // disabled per explicit request until there's a
+                            // reliable way to know what's actually on
+                            // screen before mutating it. Every
+                            // visualizationType, table/graph included, now
+                            // goes through _showInlineCard the same way
+                            // (see its displayTools map for the
+                            // Media/visualization/table|graph entries).
                             tool._showInlineCard(
                                 instr.streamType,
                                 instr.visualizationType,
