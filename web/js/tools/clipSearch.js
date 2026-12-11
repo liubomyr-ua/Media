@@ -55,6 +55,21 @@
     Q.Tool.define("Media/clip/search", function(options) {
         var tool = this;
 
+        // tool.state.layout defaults to null (see this tool's defaultOptions
+        // below) rather than baking in Q.getObject("Media.clip.clipSearchLayout", ...)
+        // directly there -- that object is built once, when Q.Tool.define()
+        // itself runs (at script-load time), which can race ahead of the
+        // page's own inline script that populates Q.plugins.Media.clip from
+        // Q_responseExtras, leaving Q.plugins.Media.clip undefined and the
+        // config value silently lost in favor of the "searchAndColumnTitle"
+        // fallback (this is exactly how Fans' local/app.json
+        // clipSearchLayout: "searchBarOnly" was getting ignored). Resolving
+        // it here instead, inside the constructor, runs fresh on every
+        // activation, safely after that inline script has already run.
+        if (!tool.state.layout) {
+            tool.state.layout = Q.getObject("Media.clip.clipSearchLayout", Q.plugins) || "searchAndColumnTitle";
+        }
+
         // A server-rendered Media/categories tool (see this tool's own
         // tool.php "categories" option) may already be sitting in
         // tool.element, already activated by the page's own initial
@@ -187,7 +202,7 @@
     }, {
         dontShowMontage: true,
         currentSearchResult: [],
-        layout: Q.getObject("Media.clip.clipSearchLayout", Q.plugins) || "searchAndColumnTitle",
+        layout: null,
         title: "Episodes",
         placeholder: "Filter clips",
         resultsElementClass: null,
