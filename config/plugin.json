@@ -703,16 +703,6 @@
 				"amount": 0 /* one-time price to unlock every non-teaser photo */
 			}
 		},
-		"uploading": {
-			"fee": { /* charged once, on first Publish, per upload -- checked (not deducted)
-			            client-side before a drop zone accepts a file, and again server-side
-			            as a safety net when the draft is created. "enabled": false / amount 0
-			            means no fee for that content type. */
-				"video": { "enabled": false, "amount": 0, "currency": "credits" },
-				"audio": { "enabled": false, "amount": 0, "currency": "credits" },
-				"photo": { "enabled": false, "amount": 0, "currency": "credits" }
-			}
-		},
 		"pageSizes": {
 			"clips": 50,
 			"channels": 50,
