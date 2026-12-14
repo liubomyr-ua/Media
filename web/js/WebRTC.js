@@ -1394,14 +1394,16 @@
                     screenEl: null,
                     nameEl: null,
                     videoCon: null,
-                    avatarImg: null
+                    avatarImg: null,
+                    onParticipantInfoUpdated: null
                 };
                 this.audioScreen = {
                     screenEl: null,
                     nameEl: null,
                     avatarCon: null,
                     avatarImgCon: null,
-                    avatarImg: null
+                    avatarImg: null,
+                    onParticipantInfoUpdated: null
                 };
                 this.tracks = [];
                 this.track = null;
@@ -1510,10 +1512,10 @@
                         if(options.useCanvasForVideo) {
                             this.audioScreen.avatarImgCon.appendChild(this.videoTrack.videoCanvasEl);
                         }
-                    } else if (this.audioScreen.avatarImg != null){
-                        if (!this.audioScreen.avatarImgCon.contains(this.audioScreen.avatarImg)) {
+                    } else if (this.audioScreen.avatarWrapper != null){
+                        if (!this.audioScreen.avatarImgCon.contains(this.audioScreen.avatarWrapper)) {
                             this.audioScreen.avatarImgCon.innerHTML = '';
-                            this.audioScreen.avatarImgCon.appendChild(this.audioScreen.avatarImg);
+                            this.audioScreen.avatarImgCon.appendChild(this.audioScreen.avatarWrapper);
                         }
                     }
                 }
@@ -1535,7 +1537,7 @@
                     }
 
                     function appendAvatarElement() {
-                        log('fillVideoScreenWithAvatarOrVideo if2', thisInstance.audioScreen.avatarWrapper);
+                        log('fillVideoScreenWithAvatarOrVideo if2');
                         thisInstance.videoScreen.videoCon.innerHTML = '';
                         let avatarContainer = document.createElement('DIV');
                         avatarContainer.className = 'Media_webrtc_chat-participant-inavatar';
@@ -1568,6 +1570,12 @@
                 this.remove = function() {
                     let screen = this;
                     if(this.participant) {
+                        if(screen.videoScreen && screen.videoScreen.onParticipantInfoUpdated) {
+                            this.participant.eventDispatcher.off('participantInfoUpdated', screen.videoScreen.onParticipantInfoUpdated);
+                        }
+                        if(screen.audioScreen && screen.audioScreen.onParticipantInfoUpdated) {
+                            this.participant.eventDispatcher.off('participantInfoUpdated', screen.audioScreen.onParticipantInfoUpdated);
+                        }
                         for(let s = this.participant.screens.length - 1; s >= 0; s--) {
                             if(screen == this.participant.screens[s]){
                                 this.participant.screens.splice(s, 1);
@@ -1917,10 +1925,15 @@
                 var participantNameText = document.createElement("DIV");
                 var userId = screen.participant.identity != null ? screen.participant.identity.split('\t')[0] : Q.Users.loggedInUser.id;
 
-                screen.videoScreen.avatarImg = screen.participant.avatar.getImg()
                 screen.videoScreen.avatarWrapper = document.createElement("DIV");
                 screen.videoScreen.avatarWrapper.className = 'Media_webrtc_chat-participant-wr-avatar';
-                screen.videoScreen.avatarWrapper.appendChild(screen.videoScreen.avatarImg);
+
+                screen.videoScreen.avatarWrapper.appendChild(screen.participant.avatar.getImg());
+                screen.videoScreen.onParticipantInfoUpdated = function () {
+                    screen.videoScreen.avatarWrapper.innerHTML = '';
+                    screen.videoScreen.avatarWrapper.appendChild(screen.participant.avatar.getImg());
+                };
+                screen.participant.eventDispatcher.on('participantInfoUpdated', screen.videoScreen.onParticipantInfoUpdated);
 
                 Q.activate(
                     Q.Tool.setUpElement(
@@ -2052,13 +2065,16 @@
    
                 var avatarWrapper = screen.audioScreen.avatarWrapper = document.createElement("DIV");
                 avatarWrapper.className = 'Media_webrtc_chat-participant-wr-avatar';
-                chatParticipantAvatarInner.appendChild(avatarWrapper);
-                participantNameText.innerHTML = screen.participant.username;
-                
-                var userId = screen.participant.identity != null ? screen.participant.identity.split('\t')[0] : Q.Users.loggedInUser.id;
 
-                screen.audioScreen.avatarImg = screen.participant.avatar.getImg();
-                screen.audioScreen.avatarWrapper.appendChild(screen.audioScreen.avatarImg);
+                function setAvatarAndUsername() {
+                    screen.audioScreen.avatarWrapper.innerHTML = '';
+                    participantNameText.innerHTML = screen.participant.username ? screen.participant.username : '';
+                    screen.audioScreen.avatarWrapper.appendChild(screen.participant.avatar.getImg());
+                }
+
+                setAvatarAndUsername();
+                screen.audioScreen.onParticipantInfoUpdated = setAvatarAndUsername;
+                screen.participant.eventDispatcher.on('participantInfoUpdated', screen.audioScreen.onParticipantInfoUpdated);
 
                 if (screen.activeScreenType == 'audio') {
                     screen.fillAudioScreenWithAvatarOrVideo();
@@ -6713,7 +6729,19 @@
 
             webrtcSignalingLib.event.on('participantConnected', async function (participant) {
                 log('user joined',  participant);
-                if(webrtcSignalingLib.initNegotiationState == 'ended') notice.show(text.webrtc.notices.joining.interpolate({userName: participant.username}));
+                if(webrtcSignalingLib.initNegotiationState == 'ended') {
+                    
+                    let showJoiningNotice = function () {
+                        //no notice when user's name is unknown (user has no avatar)
+                        if(!participant.username) return;
+                        notice.show(text.webrtc.notices.joining.interpolate({userName: participant.username}));
+                    }
+                    if(participant.username){
+                        showJoiningNotice();
+                    } else if(participant.infoLoaded) {
+                        participant.infoLoaded.then(showJoiningNotice);
+                    }
+                }
                 
                 screensRendering.onParticipantConnected(participant);
 
@@ -7442,7 +7470,11 @@
             loadStyles()
             .then(function () {
                 return loadScripts();
-            }).then(function () {
+            })
+            .then(function () {
+                return loadPlaceholders();
+            })
+            .then(function () {
                 return loadMediProcessor();
             })
             .then(function() {
@@ -7456,7 +7488,12 @@
                     });
                 });
             }
-
+            function loadPlaceholders() {
+                return new Promise(async function (resolve, reject) {
+                    Q.Media.WebRTC.avatarPlaceholder = await Q.Media.WebRTCHelper.loadUserAvatarPlaceholder();
+                    resolve();
+                });
+            }
             function loadScripts() {
                 return new Promise(function (resolve, reject) {
                     Q.addScript([

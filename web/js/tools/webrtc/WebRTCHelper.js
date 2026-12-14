@@ -266,5 +266,22 @@
 		});
 	};
 
+	/**
+	 * Loads avatar placeholder that is rendered until real user's avatar is loaded.
+     * Usually should be loaded before joining the room
+	 * @method loadUserAvatarPlaceholder
+	 * @return {Promise} Resolves to image instance when image is loaded
+	 */
+    WebRTCHelper.loadUserAvatarPlaceholder = function loadPlaceholders() {
+        return new Promise(function (resolve, reject) {
+            const img = new Image();
+            img.onload = function () {
+                resolve(img);
+            };
+            img.onerror = () => resolve(null)
+            img.src = Q.url('{{Media}}/img/connecting.svg');
+        });
+    };
+
 	return WebRTCHelper;
 }));

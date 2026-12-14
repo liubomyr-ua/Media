@@ -235,6 +235,14 @@ Q.Media.WebRTCRoomClient = function app(options){
          * @type {String}
          */
         this.identity = null;
+
+        this.avatar = {
+            src: null,
+            image: Q.Media.WebRTC.avatarPlaceholder,
+            getImg: function () {
+                return Q.Media.WebRTC.avatarPlaceholder.cloneNode();
+            }
+        }
         /**
          * Array of tracks that participant has
          *
@@ -467,37 +475,74 @@ Q.Media.WebRTCRoomClient = function app(options){
         log('setUserNameAndAvatar', participant);
         return new Promise(function (resolve, reject) {
             var userId = participant.identity != null ? participant.identity.split('\t')[0] : null;
+            if(!userId) {
+                resolve();
+                return;
+            }
+            
+            Q.Streams.Avatar.get(userId, function (err, avatar) {
+                if (!avatar) {
+                    resolve();
+                    return;
+                }
+                participant.username = avatar.displayName();
+                var size = Q.largestSize(Q.image.sizes['Users/icon'], false, {
+                    minimumDimensions: '400x400'
+                });
+                var src = Q.url(avatar.iconUrl(size));
 
-            if (userId != null) {
-                Q.Streams.Avatar.get(userId, function (err, avatar) {
-                    if (!avatar) {
-                        return;
-                    }
-                    participant.username = avatar.displayName();
-                    var size = Q.largestSize(Q.image.sizes['Users/icon'], false, {
-                        minimumDimensions: '400x400'
-                    });
-                    var src = Q.url(avatar.iconUrl(size));
-                    if (src != null) {
+                let loaded = false;
+                let resolveTimeout = null;
+                function resolvePromise() {
+                    log('setUserNameAndAvatar resolve', participant);
+                    if (loaded) return;
+                    loaded = true;
+                    if (resolveTimeout != null) clearTimeout(resolveTimeout);
+                    participant.eventDispatcher.dispatch('participantInfoUpdated');
+                    app.event.dispatch('participantInfoUpdated', { participant: participant });
+                    resolve();
+                }
+
+                if (src == null) {
+                    //username is known, but there is no avatar image: keep the placeholder
+                    resolvePromise();
+                    return;
+                }
+
+                var avatarImg = new Image();
+                avatarImg.className = 'Q_no_lazyload';
+                var realAvatar = {
+                    src: src,
+                    image: avatarImg,
+                    getImg: function () {
                         var avatarImg = new Image();
                         avatarImg.src = src;
                         avatarImg.className = 'Q_no_lazyload';
-                        participant.avatar = { 
-                            src: src, 
-                            image: avatarImg, 
-                            getImg: function() {
-                                var avatarImg = new Image();
-                                avatarImg.src = participant.avatar.src;
-                                avatarImg.className = 'Q_no_lazyload';
-                                avatarImg.setAttribute('draggable', false);
+                        avatarImg.setAttribute('draggable', false);
 
-                                return avatarImg;
-                            }
-                        };
-                        resolve(avatarImg);
+                        return avatarImg;
                     }
+                };
+
+                //replace the placeholder only when the image is ready (or it takes too long), so canvas never
+                //draws an image that is still loading or broken
+                avatarImg.addEventListener('load', function () {
+                    if (loaded) return;
+                    participant.avatar = realAvatar;
+                    resolvePromise();
                 });
-            }
+                avatarImg.addEventListener('error', function () {
+                    //keep the placeholder
+                    resolvePromise();
+                });
+                resolveTimeout = setTimeout(function () {
+                    participant.avatar = realAvatar;
+                    resolvePromise();
+                }, 5000);
+
+                avatarImg.src = src;
+            });
+
         });
     }
 
@@ -511,13 +556,16 @@ Q.Media.WebRTCRoomClient = function app(options){
                         return reject();
                     }
                     participant.greeting = this.fields.content;
+                    participant.eventDispatcher.dispatch('participantInfoUpdated');
+                    app.event.dispatch('participantInfoUpdated', { participant: participant });
+
                     resolve();
                 });
             }
         });
     }
 
-    Participant.create = async function (data) {
+    Participant.create = function (data) {
         let participantInstance = new this();
         participantInstance.sid = data.sid;
         participantInstance.identity = data.identity;
@@ -529,8 +577,8 @@ Q.Media.WebRTCRoomClient = function app(options){
         participantInstance.access = data.access;
         participantInstance.connection = data.connection;
 
-        await Participant.setUserNameAndAvatar(participantInstance);
-        await Participant.setUserGreeting(participantInstance).catch(function() {});
+        participantInstance.infoLoaded = Participant.setUserNameAndAvatar(participantInstance);
+        Participant.setUserGreeting(participantInstance).catch(function() {});
         return participantInstance;
     }
 
@@ -3595,7 +3643,7 @@ Q.Media.WebRTCRoomClient = function app(options){
                 if((senderParticipant == null && senderParticipant != localParticipant) || (senderParticipant != null && senderParticipant.online == false)) {
                     log('socketParticipantConnected: newParticipant', senderParticipant == null);
                     if(!senderParticipant) {
-                        var newParticipant = senderParticipant = await RemoteParticipant.create({
+                        var newParticipant = senderParticipant = RemoteParticipant.create({
                             sid: participantData.sid || participantData.fromSid,
                             identity: participantData.username,
                             localInfo: participantData.info,
@@ -4294,7 +4342,7 @@ Q.Media.WebRTCRoomClient = function app(options){
 
                 if(senderParticipant == null && senderParticipant != localParticipant) {
                     log('offerReceived participantConnected', senderParticipant);
-                    senderParticipant = await RemoteParticipant.create({
+                    senderParticipant = RemoteParticipant.create({
                         sid: message.fromSid,
                         identity: message.name,
                         localInfo: message.info,
@@ -4550,33 +4598,30 @@ Q.Media.WebRTCRoomClient = function app(options){
 
             if(senderParticipant == null) return;
 
-            //var candidate = new IceCandidate({sdpMLineIndex:message.label, candidate:message.candidate});
-            var peerConnection, candidate;
-
-            peerConnection = senderParticipant.RTCPeerConnection;
-            candidate = new RTCIceCandidate({
+            //peer connection may not exist yet (e.g. right after participant was created): then candidate is queued
+            let peerConnection = senderParticipant.RTCPeerConnection;
+            //candidate is needed in both branches (added now or queued)
+            let candidate = new RTCIceCandidate({
                 candidate: message.candidate,
                 sdpMLineIndex: message.label,
                 sdpMid: message.sdpMid
             });
             //if(message.purpose == 'forReceivingMedia' && typeof cordova != 'undefined') return;
-            log('iceConfigurationReceived: signalingState = ' + peerConnection.signalingState)
+            log('iceConfigurationReceived: signalingState = ' + peerConnection?.signalingState)
             log('iceConfigurationReceived: isNegotiating = ' + senderParticipant.isNegotiating)
-            log('iceConfigurationReceived: canTrickleIceCandidates = ' + peerConnection.canTrickleIceCandidates)
+            log('iceConfigurationReceived: canTrickleIceCandidates = ' + peerConnection?.canTrickleIceCandidates)
 
-
-            if(peerConnection.remoteDescription != null && peerConnection.signalingState == 'stable') {
+            if (peerConnection && peerConnection.remoteDescription != null && peerConnection.signalingState == 'stable') {
                 peerConnection.addIceCandidate(candidate)
-                    .catch(function(e) {
+                    .catch(function (e) {
                         console.error(e.name + ': ' + e.message);
                     });
             } else {
-            log('iceConfigurationReceived: add to queue')
+                log('iceConfigurationReceived: add to queue')
 
-            senderParticipant.iceCandidatesQueue.push({
-                peerConnection: peerConnection,
-                candidate: candidate
-            });
+                senderParticipant.iceCandidatesQueue.push({
+                    candidate: candidate
+                });
             }
 
 
@@ -6671,7 +6716,7 @@ Q.Media.WebRTCRoomClient = function app(options){
             log('initWithNodeJs: socket: localParticipant', localParticipant, oldLocalParticipant);
             if(localParticipant == null && oldLocalParticipant == null) {
                 log('initWithNodeJs: socket: if1');
-                localParticipant = await LocalParticipant.create({
+                localParticipant = LocalParticipant.create({
                     sid: socket.id,
                     identity: options.username,
                     online: true

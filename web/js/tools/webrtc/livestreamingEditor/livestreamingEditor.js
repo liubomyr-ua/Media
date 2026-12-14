@@ -5978,9 +5978,11 @@
                             })
                             nameInput.addEventListener('blur', function () {
                                 _selectedSource.sourceInstance.name = nameInput.value.toUpperCase();
+                                _selectedSource.sourceInstance.nameEditedByUser = true;
                             })
                             captionInput.addEventListener('blur', function () {
                                 _selectedSource.sourceInstance.caption = captionInput.value;
+                                _selectedSource.sourceInstance.captionEditedByUser = true;
 
                             })
                             fontColorInput.addEventListener('input', function () {

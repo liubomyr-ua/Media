@@ -391,6 +391,15 @@ Q.Media.WebRTC.livestreaming.CanvasComposer = function (tool) {
                     return this._name;
                 }
             },
+            'caption': {
+                'set': function(val) {
+                    this._caption = val;
+                    if(this.eventDispatcher != null) this.eventDispatcher.dispatch('captionChanged', val)
+                },
+                'get': function() {
+                    return this._caption;
+                }
+            },
             'color': {
                 'get': function () {
                     if(this._color != null) return this._color;
@@ -978,11 +987,11 @@ Q.Media.WebRTC.livestreaming.CanvasComposer = function (tool) {
         _defaultScene.sources.push(webrtcGroup);*/
        
         var WebRTCStreamSource = function (participant, parentGroup) {
+            let thisInstance = this;
             this.kind = null;
             this.participant = participant;
             this.parentGroup = parentGroup;
             this.name = participant.username ? participant.username.toLowerCase() : '';
-            this.displayName = participant.username ? participant.username.toUpperCase() : '';
             this.avatar = participant.avatar ? participant.avatar.image : null;
             this.track = null;
             this.mediaStream = null;
@@ -990,7 +999,7 @@ Q.Media.WebRTC.livestreaming.CanvasComposer = function (tool) {
             this.htmlVideoEl = null;
             this.screenSharing = false;
             this.sourceType = 'webrtc';
-            this.caption =  participant.greeting;
+            this.caption = participant.greeting ? participant.greeting : '';
             this.isNewSourceOnCanvas = true;
             this.eventDispatcher = new EventSystem();
             this.params = {
@@ -999,6 +1008,19 @@ Q.Media.WebRTC.livestreaming.CanvasComposer = function (tool) {
                 displayVideo: 'cover',
                 flip: participant.isLocal ? true : false
             };
+
+            //sources are dropped from the layout in many places, so the listener removes itself
+            //when it fires for a source that is no longer in its group
+            let onParticipantInfoUpdated = function () {
+                if(thisInstance.parentGroup && thisInstance.parentGroup.sources.indexOf(thisInstance) == -1) {
+                    participant.eventDispatcher.off('participantInfoUpdated', onParticipantInfoUpdated);
+                    return;
+                }
+                thisInstance.avatar = participant.avatar.image;
+                if(!thisInstance.nameEditedByUser) thisInstance.name = participant.username ? participant.username.toLowerCase() : '';
+                if(!thisInstance.captionEditedByUser) thisInstance.caption = participant.greeting ? participant.greeting : '';
+            };
+            participant.eventDispatcher.on('participantInfoUpdated', onParticipantInfoUpdated);
         }
         WebRTCStreamSource.prototype = new Source();
 
@@ -2750,18 +2772,21 @@ Q.Media.WebRTC.livestreaming.CanvasComposer = function (tool) {
                 }
             });
 
-            function getFontSizeinfo() {
+            //text should be passed exactly as it is rendered (name label is rendered in upper case)
+            function getFontSizeinfo(text, heightPercent) {
+                if(text == null) text = '';
 
                 _inputCtx.save();
-                let fontSize = (nameLabel.heightTo / 100 * 40);
+                let fontSize = (nameLabel.heightTo / 100 * heightPercent);
                 _inputCtx.font =  fontSize + "px Arial, sans-serif";
 
-                var nameTextSize = _inputCtx.measureText(webrtcSource.name);
-                
+                var nameTextSize = _inputCtx.measureText(text);
+
                 var fitTextFont = function() {
+                    if(fontSize <= 1) return; //text can't fit (e.g. very narrow rect): stop shrinking
                     fontSize = fontSize - 1;
                     _inputCtx.font =  fontSize + "px Arial, sans-serif";
-                    nameTextSize = _inputCtx.measureText(webrtcSource.name.toUpperCase());
+                    nameTextSize = _inputCtx.measureText(text);
 
                     if(nameTextSize.width >= (nameLabel.baseSource.rect.width - 40)) {
                         fitTextFont();
@@ -2781,7 +2806,12 @@ Q.Media.WebRTC.livestreaming.CanvasComposer = function (tool) {
                 }
             }
                     
-            var fontSizeInfo = getFontSizeinfo();
+            //name label is always rendered in upper case
+            function getNameLabelText() {
+                return webrtcSource.name ? webrtcSource.name.toUpperCase() : '';
+            }
+
+            var fontSizeInfo = getFontSizeinfo(getNameLabelText(), 40);
             var fontSize = fontSizeInfo.fontSize;
             var font = fontSizeInfo.font;
             var nameTextSize = fontSizeInfo.textSize;
@@ -2799,16 +2829,9 @@ Q.Media.WebRTC.livestreaming.CanvasComposer = function (tool) {
                 //text: textName.toUpperCase()
             });
             nameText.name = 'Text: ' + webrtcSource.name;
-   
-            webrtcSource.on('nameChanged', function (newName) {
-                var fontSizeInfo = getFontSizeinfo();
-                nameText.font = fontSizeInfo.font;
-                nameText.latestSize = fontSizeInfo.fontSize;
-                nameText.textHeight = fontSizeInfo.textSize.fontBoundingBoxAscent + fontSizeInfo.textSize.fontBoundingBoxDescent;
-                webrtcSource.displayName = webrtcSource.name?.toUpperCase();
-            })
+            
             webrtcSource.eventDispatcher.on('rectChanged', function() {
-                var fontSizeInfo = getFontSizeinfo();
+                var fontSizeInfo = getFontSizeinfo(getNameLabelText(), 40);
                 nameText.font = fontSizeInfo.font;
                 nameText.latestSize = fontSizeInfo.fontSize;
                 nameText.textHeight = fontSizeInfo.textSize.fontBoundingBoxAscent + fontSizeInfo.textSize.fontBoundingBoxDescent;
@@ -2865,18 +2888,16 @@ Q.Media.WebRTC.livestreaming.CanvasComposer = function (tool) {
                 },
                 'text': {
                     'get': function() {
-                        return  webrtcSource.displayName || webrtcSource.name;
+                        return getNameLabelText();
                     }
                 },
             });
 
-
-            let captionFontSize = (rectHeight / 100 * 20);
-            _inputCtx.font = captionFontSize + "px Arial";
-            var captionTextSize = _inputCtx.measureText(webrtcSource.caption);
-            var captionTextWidth = captionTextSize.width;
-            var captionTextHeight =  captionTextSize.fontBoundingBoxAscent + captionTextSize.fontBoundingBoxDescent;
-            log('nameTextHeight', captionTextHeight)
+            var capFontSizeInfo = getFontSizeinfo(webrtcSource.caption, 20);
+            var captionFontSize = capFontSizeInfo.fontSize;
+            var captionFont = capFontSizeInfo.font;
+            var captionTextSize = capFontSizeInfo.textSize;
+            var captionTextHeight = captionTextSize.fontBoundingBoxAscent + captionTextSize.fontBoundingBoxDescent;
            
             var captionText = new TextObjectSource({
                 baseSource: nameLabel,
@@ -2885,7 +2906,7 @@ Q.Media.WebRTC.livestreaming.CanvasComposer = function (tool) {
                 textHeight: captionTextHeight,
                 //fillStyle: webrtcSource.params.captionFontColor,
                 latestSize: captionFontSize,
-                font: captionFontSize + 'px Arial'
+                font: captionFont
                 //text: captionText
             });
             captionText.name = 'Text: ' + captionText;
@@ -2939,6 +2960,22 @@ Q.Media.WebRTC.livestreaming.CanvasComposer = function (tool) {
                     }
                 },
             });
+
+            webrtcSource.on('nameChanged', function (newName) {
+                var fontSizeInfo = getFontSizeinfo(getNameLabelText(), 40);
+                nameText.font = fontSizeInfo.font;
+                nameText.latestSize = fontSizeInfo.fontSize;
+                nameText.textHeight = fontSizeInfo.textSize.fontBoundingBoxAscent + fontSizeInfo.textSize.fontBoundingBoxDescent;
+            })
+
+            webrtcSource.on('captionChanged', function () {
+                //captionText's font is computed by its own getter, so only its text height needs updating
+                _inputCtx.save();
+                _inputCtx.font = captionText.font;
+                let captionSize = _inputCtx.measureText(webrtcSource.caption || '');
+                _inputCtx.restore();
+                captionText.textHeight = captionSize.fontBoundingBoxAscent + captionSize.fontBoundingBoxDescent;
+            })
 
             addAdditionalSource(nameLabel, true);
 
@@ -3397,6 +3434,7 @@ Q.Media.WebRTC.livestreaming.CanvasComposer = function (tool) {
             webrtcSignalingLib.event.on('audioUnmuted', updateCanvas);
             webrtcSignalingLib.event.on('filterApplied', updateCanvas);
             webrtcSignalingLib.event.on('filterRemoved', updateCanvas);
+            webrtcSignalingLib.event.on('participantInfoUpdated', updateCanvas);
             //webrtcSignalingLib.event.on('screensharingStarted', switchToSideScreensharing);
             //webrtcSignalingLib.event.on('remoteScreensharingStarted', switchToSideScreensharing);
             //webrtcSignalingLib.event.on('screensharingStopped', switchBackFromSideScreensharing);
@@ -3415,6 +3453,7 @@ Q.Media.WebRTC.livestreaming.CanvasComposer = function (tool) {
                 webrtcSignalingLib.event.off('audioUnmuted', updateCanvas);
                 webrtcSignalingLib.event.off('filterApplied', updateCanvas);
                 webrtcSignalingLib.event.off('filterRemoved', updateCanvas);
+                webrtcSignalingLib.event.off('participantInfoUpdated', updateCanvas);
                 //webrtcSignalingLib.event.off('screensharingStarted', switchToSideScreensharing);
                 //webrtcSignalingLib.event.off('remoteScreensharingStarted', switchToSideScreensharing);
                 //webrtcSignalingLib.event.off('screensharingStopped', switchBackFromSideScreensharing);
@@ -4386,6 +4425,7 @@ Q.Media.WebRTC.livestreaming.CanvasComposer = function (tool) {
         });
 
         var WebRTCAudioSource = function (participant) {
+            let thisInstance = this;
             this.kind = null;
             this.participant = participant;
             this.name = participant.username;
@@ -4439,6 +4479,20 @@ Q.Media.WebRTC.livestreaming.CanvasComposer = function (tool) {
                 
             }
             this.eventDispatcher = new EventSystem();
+            //the listener removes itself when it fires for a source that was replaced or whose track ended
+            let onParticipantInfoUpdated = function () {
+                let track = thisInstance.mediaStreamTrack;
+                //only remote audio sources are registered in _webrtcAudioConnectedToDest
+                let replaced = track && !participant.isLocal && _webrtcAudioConnectedToDest[track.id] !== thisInstance;
+                if(track && (track.readyState == 'ended' || replaced)) {
+                    participant.eventDispatcher.off('participantInfoUpdated', onParticipantInfoUpdated);
+                    return;
+                }
+                thisInstance.avatar = participant.avatar.image;
+                //same as in the constructor: audio source's name is not lowercased
+                if(!thisInstance.nameEditedByUser) thisInstance.name = participant.username ? participant.username : '';
+            };
+            participant.eventDispatcher.on('participantInfoUpdated', onParticipantInfoUpdated);
         }
         WebRTCAudioSource.prototype = new AudioSource();
 

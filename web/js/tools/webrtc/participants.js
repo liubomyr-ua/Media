@@ -112,9 +112,7 @@
                 webrtcSignalingLib.event.on('participantConnected', function (participant) {
                     log('controls: participantConnected');
 
-                    setRealName(participant, function (name) {
-                        tool.addItem(participant);
-                    });
+                    tool.addItem(participant);
                 });
                 webrtcSignalingLib.event.on('participantDisconnected', function (participant) {
                     tool.removeItem(participant);
@@ -164,53 +162,6 @@
                 webrtcSignalingLib.event.on('someonesMicEnabled', function (e) {
                     tool.hideMediaRequestIndicator(e, 'mic');
                 });
-
-                function setRealName(participant, callback) {
-                    var userId = participant.identity != null ? participant.identity.split('\t')[0] : null;
-                    if (userId != null) {
-
-                        var firstName;
-                        var lastName;
-                        var fullName = '';
-                        Q.Streams.get(userId, 'Streams/user/firstName', function (err, stream) {
-
-                            if (!stream || stream.fields == null) {
-                                if (callback != null) callback({ firstName: 'n/a', lastName: 'n/a' });
-                                return;
-                            }
-
-                            firstName = stream.fields.content;
-                            if (firstName != null) {
-                                fullName += firstName;
-                            }
-
-                            try {
-                                Q.Streams.get(userId, 'Streams/user/lastName', function (err, stream) {
-
-                                    if (!stream || !stream.fields) {
-                                        if (callback != null) callback({ firstName: firstName, lastName: '' });
-                                        return;
-                                    }
-
-                                    lastName = stream.fields.content;
-
-                                    if (lastName != null) {
-                                        fullName += ' ' + lastName;
-                                    }
-
-                                    participant.username = fullName;
-
-                                    if (callback != null) callback({ firstName: firstName, lastName: lastName });
-                                });
-
-                            } catch (e) {
-                                participant.username = fullName;
-                                if (callback != null) callback({ firstName: firstName, lastName: lastName });
-                            }
-
-                        });
-                    }
-                }
             },
             /**
              * Create participants popup that appears while pointer hovers users button on desktop/in modal box on mobile
@@ -723,19 +674,18 @@
                 var participantIdentityText = document.createElement('SPAN');
                 participantIdentityText.className = 'Media_webrtc_participants-identity-text';
                 participantIdentityName.appendChild(participantIdentityText);
-              
 
-                Q.Streams.Avatar.get(userId).then(function (avatar) {
-                     if (!avatar) {
-                        return;
-                    }
-					let name = avatar.displayName();
-					let iconUrl = avatar.iconUrl();
-                    let avatarImg = document.createElement('IMG');
-					avatarImg.src = iconUrl;
-					participantIdentityIcon.appendChild(avatarImg);
-					participantIdentityText.innerHTML = name;
-				})
+                function setAvatarAndName() {
+                    participantIdentityIcon.innerHTML = '';
+                    participantIdentityIcon.appendChild(roomParticipant.avatar.getImg());
+                    participantIdentityText.textContent = roomParticipant.username || '';
+                }
+                //infoLoaded always settles; until then nothing is shown
+                if (roomParticipant.infoLoaded) {
+                    roomParticipant.infoLoaded.then(setAvatarAndName);
+                } else {
+                    setAvatarAndName();
+                }
 
                 /*var audioVisualization = document.createElement('DIV')
                 audioVisualization.className = 'Media_webrtc_popup-visualization';
